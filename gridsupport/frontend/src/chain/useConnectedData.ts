@@ -17,9 +17,22 @@ import type {DirectoryRider} from './riderDirectory';
 import {riderName, saveExpenseMetadata, saveSeasonMetadata, verifiedExpenseMetadata, verifiedSeasonTitle} from './metadata';
 import type {VerifiedMetadata} from './metadata';
 
+import {parseExpenseLink} from './expenseLinks';
+import {contributeDirect} from './fanTransactions';
+import type {FanProgress, FanTransactionResult} from './fanTransactions';
+import {verifiedFanReceipts} from './fanReceipts';
+import type {FanReceipt} from './fanReceipts';
+import {verifiedDeliveries, acknowledgeDelivery} from './deliveries';
+import type {DeliveryRecord} from './deliveries';
+
 export type DataMode = 'demo' | 'connected';
 export type ReadStatus = 'idle' | 'needs-wallet' | 'needs-rider' | 'loading' | 'ready' | 'error';
 export type IntegrationView = {
+  receipts: FanReceipt[];
+  deliveries: DeliveryRecord[];
+  supportError: string;
+  runFanAction: (expenseId: string, amount: bigint, onProgress: (value: FanProgress) => void) => Promise<FanTransactionResult>;
+  confirmDelivery: (sponsorship: string) => Promise<string>;
   mode: DataMode;
   setMode: (mode: DataMode) => void;
   cluster: typeof cluster;
@@ -68,6 +81,7 @@ export function useConnectedData(role: string): IntegrationView {
   const [directoryIdentity, setDirectoryIdentity] = useState('');
   const [directoryRevision, setDirectoryRevision] = useState(0);
   const [selectedExpenseId, selectExpense] = useState('');
+  const [support, setSupport] = useState<{identity: string; receipts: FanReceipt[]; deliveries: DeliveryRecord[]; error: string}>({identity: '', receipts: [], deliveries: [], error: ''});
   const [snapshot, setSnapshot] = useState<ChainSnapshot | null>(null);
   const [snapshotWallet, setSnapshotWallet] = useState('');
   const [metadata, setMetadata] = useState<VerifiedMetadata>({expenses: {}});
@@ -197,9 +211,8 @@ export function useConnectedData(role: string): IntegrationView {
   const runMerchantAction = useCallback(async (expenseId: string, amountCents: number,
     onProgress: (value: MerchantProgress) => void): Promise<MerchantTransactionResult> => {
     if (writingRef.current) throw new Error('A transaction is already pending.');
-    if (mode !== 'connected' || (role !== 'shop' && role !== 'fan') || !publicKey || !anchorWallet) {
-      throw new Error(role === 'fan' ? 'Connect a Fan wallet before supporting a Rider.' :
-        'Connect a merchant wallet before recording an in-kind sponsorship.');
+    if (mode !== 'connected' || role !== 'shop' || !publicKey || !anchorWallet) {
+      throw new Error('Connect a merchant wallet before recording an in-kind sponsorship.');
     }
     if (status !== 'ready' || directoryStatus !== 'ready' || directoryIdentity !== identity ||
       snapshotWallet !== walletAddress || !snapshot || snapshot.rider.toBase58() !== currentRider.current ||
@@ -208,16 +221,14 @@ export function useConnectedData(role: string): IntegrationView {
       throw new Error('Load a rider and select one of their on-chain expenses.');
     }
     const merchantAddress = publicKey.toBase58();
-    if (currentWallet.current !== merchantAddress) throw new Error(role === 'fan' ?
-      'Fan wallet changed. Reconnect it before signing.' : 'Merchant wallet changed. Reconnect it before signing.');
+    if (currentWallet.current !== merchantAddress) throw new Error('Merchant wallet changed. Reconnect it before signing.');
     writingRef.current = true;
     setWriting(true);
     try {
       const result = await sponsorExpense({
         program, connection, merchant: publicKey,
         send: transaction => {
-          if (currentWallet.current !== merchantAddress) throw new Error(role === 'fan' ?
-            'Fan wallet changed before signature. Reconnect it.' : 'Merchant wallet changed before signature. Reconnect it.');
+          if (currentWallet.current !== merchantAddress) throw new Error('Merchant wallet changed before signature. Reconnect it.');
           return sendTransaction(transaction, connection, {skipPreflight: false, preflightCommitment: 'confirmed'});
         },
         onProgress,
@@ -247,6 +258,45 @@ export function useConnectedData(role: string): IntegrationView {
     }
   }, [mode, role, publicKey, anchorWallet, status, snapshot, snapshotWallet, walletAddress, directoryStatus,
     directoryIdentity, identity, directory, program, connection, sendTransaction, readMetadata, refresh]);
+  const runFanAction = useCallback(async (expenseId: string, amount: bigint,
+    onProgress: (value: FanProgress) => void): Promise<FanTransactionResult> => {
+    if (writingRef.current) throw new Error('A transaction is already pending.');
+    if (mode !== 'connected' || role !== 'fan' || !publicKey || !anchorWallet || status !== 'ready' ||
+      !snapshot || snapshotWallet !== walletAddress || snapshot.rider.toBase58() !== currentRider.current ||
+      !snapshot.expenses.some(expense => expense.address.toBase58() === expenseId))
+      throw new Error('Connect a Fan wallet and select a verified rider expense.');
+    const owner = publicKey.toBase58();
+    const recipient = snapshot.rider;
+    writingRef.current = true; setWriting(true);
+    try {
+      const result = await contributeDirect({program, connection, fan: publicKey, onProgress,
+        send: tx => {
+          if (currentWallet.current !== owner || currentRider.current !== recipient.toBase58())
+            throw new Error('Wallet or rider changed before signing.');
+          return sendTransaction(tx, connection, {skipPreflight: false, preflightCommitment: 'confirmed'});
+        }}, recipient, amount, new PublicKey(expenseId));
+      if (currentWallet.current !== owner || currentRider.current !== recipient.toBase58())
+        throw new Error(`Payment ${result.signature} confirmed for the original rider. Reconnect and refresh.`);
+      refresh();
+      return result;
+    } finally { writingRef.current = false; setWriting(false); }
+  }, [mode, role, publicKey, anchorWallet, status, snapshot, snapshotWallet, walletAddress,
+    program, connection, sendTransaction, refresh]);
+  const confirmDelivery = useCallback(async (sponsorship: string): Promise<string> => {
+    if (writingRef.current) throw new Error('A transaction is already pending.');
+    if (mode !== 'connected' || role !== 'racer' || !publicKey || !anchorWallet || !snapshot ||
+      status !== 'ready' || snapshotWallet !== walletAddress || !snapshot.rider.equals(publicKey))
+      throw new Error('Connect the owning Rider wallet.');
+    const owner = publicKey.toBase58();
+    writingRef.current = true; setWriting(true);
+    try {
+      const signature = await acknowledgeDelivery({program, connection, rider: publicKey, send: tx => {
+        if (currentWallet.current !== owner) throw new Error('Rider wallet changed before signing.');
+        return sendTransaction(tx, connection, {skipPreflight: false, preflightCommitment: 'confirmed'});
+      }}, snapshot, new PublicKey(sponsorship));
+      refresh(); return signature;
+    } finally { writingRef.current = false; setWriting(false); }
+  }, [mode, role, publicKey, anchorWallet, snapshot, status, snapshotWallet, walletAddress, program, connection, sendTransaction, refresh]);
   useEffect(() => {
     try { localStorage.setItem(MODE_KEY, mode); } catch { /* Mode still works for this session. */ }
   }, [mode]);
@@ -277,6 +327,23 @@ export function useConnectedData(role: string): IntegrationView {
     });
     return () => { current = false; };
   }, [mode, role, walletAddress, program, directoryRevision, identity]);
+
+  const appliedLink = useRef('');
+  const linkSearch = window.location.search;
+  useEffect(() => {
+    if (role !== 'fan' || mode !== 'connected' || directoryStatus !== 'ready' || directoryIdentity !== identity) return;
+    const key = `${identity}:${linkSearch}`;
+    if (appliedLink.current === key) return;
+    try {
+      const link = parseExpenseLink(linkSearch);
+      if (!link) return;
+      const entry = directory.find(item => item.rider.toBase58() === link.rider);
+      if (!entry || !entry.snapshot.expenses.some(item => item.address.toBase58() === link.expense))
+        throw new Error('Linked expense was not found for this rider on the selected network.');
+      appliedLink.current = key;
+      setTargetRider(link.rider); selectExpense(link.expense);
+    } catch (reason) { setDirectoryError(reason instanceof Error ? reason.message : 'Invalid expense link.'); }
+  }, [role, mode, directoryStatus, directoryIdentity, identity, directory, linkSearch]);
 
   const previousWallet = useRef(walletAddress);
   useEffect(() => {
@@ -362,7 +429,25 @@ export function useConnectedData(role: string): IntegrationView {
   const state = useMemo(() => visibleSnapshot ? snapshotToViewState(visibleSnapshot, selectedExpenseId, metadata) : emptyState,
     [visibleSnapshot, selectedExpenseId, metadata]);
 
+  const supportIdentity = `${mode}:${identity}:${requestedRider}`;
+  useEffect(() => {
+    let active = true;
+    setSupport({identity: supportIdentity, receipts: [], deliveries: [], error: ''});
+    if (mode !== 'connected' || !visibleSnapshot?.profileExists) return;
+    Promise.allSettled([verifiedFanReceipts(connection, program, visibleSnapshot.rider),
+      verifiedDeliveries(program, visibleSnapshot)]).then(([payments, deliveries]) => {
+      if (!active) return;
+      setSupport({identity: supportIdentity, receipts: payments.status === 'fulfilled' ? payments.value : [],
+        deliveries: deliveries.status === 'fulfilled' ? deliveries.value : [],
+        error: [payments, deliveries].filter(item => item.status === 'rejected').map(item =>
+          item.status === 'rejected' ? String(item.reason instanceof Error ? item.reason.message : item.reason) : '').join(' ')});
+    });
+    return () => { active = false; };
+  }, [mode, supportIdentity, visibleSnapshot, connection, program, revision]);
+  const visibleSupport = support.identity === supportIdentity ? support : {receipts: [], deliveries: [], error: ''};
+
   return {
+    receipts: visibleSupport.receipts, deliveries: visibleSupport.deliveries, supportError: visibleSupport.error, runFanAction, confirmDelivery,
     mode, setMode, cluster, state, snapshot: visibleSnapshot, status: visibleStatus, error,
     directory: visibleDirectory, directoryStatus: directoryIdentity === identity ? directoryStatus : 'loading',
     directoryError: directoryIdentity === identity ? directoryError : '', selectedRiderAddress: requestedRider,

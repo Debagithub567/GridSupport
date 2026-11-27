@@ -13,15 +13,20 @@ await fs.writeFile(path.join(output,'chain/riderTransactions.mjs'),"export const
 await fs.writeFile(path.join(output,'chain/registration.mjs'),"export const loadBudgetIntent=()=>null;export const saveBudgetIntent=()=>{};export const registrationFromSnapshot=async()=>globalThis.__registrationPhase;export const defaultBudgetPlan={name:'Pol Espargaró',season:'2026',expenses:[{title:'Racing tyres',description:'Racing tyres',amountCents:50000,category:1},{title:'Fuel & travel',description:'Fuel & travel',amountCents:30000,category:2},{title:'Accommodation & food',description:'Accommodation & food',amountCents:20000,category:4}]};\n");
 await fs.writeFile(path.join(output,'chain/budget.mjs'),"export const budgetIsVerified=async()=>globalThis.__registrationPhase==='registered';export const matchingBudgetExpenses=async()=>[{match:{address:{toBase58:()=> '11111111111111111111111111111111'}}}];\n");
 await fs.writeFile(path.join(output,'chain/funding.mjs'),"export const fundingTotals=()=>({requiredCents:100000,merchantCents:10000,fanCents:0,fanUnits:0n,remainingCents:90000,progress:10,extraCents:0,extraCount:0});\n");
-await fs.writeFile(path.join(output,'chain/fanTransactions.mjs'),"export const approvedMockMint={};export const parseMockUsdc=value=>BigInt(value)*1000000n;export const formatMockUsdc=value=>String(value/1000000n)+' gsUSDC';\n");
+await fs.writeFile(path.join(output,'chain/fanTransactions.mjs'),"export const fetchTokenBalances=async()=>({fan:100000000n});export const approvedMockMint={};export const parseMockUsdc=value=>BigInt(value)*1000000n;export const formatMockUsdc=value=>String(value/1000000n)+' gsUSDC';\n");
+await fs.writeFile(path.join(output,'chain/fanReceipts.mjs'),"export const completedContributionCount=()=>0;\n");
+await fs.writeFile(path.join(output,'chain/expenseLinks.mjs'),"export const expenseSupportLink=()=>'/fan';\n");
+await fs.writeFile(path.join(output,'ShareExpenseControls.mjs'),"export default function ShareExpenseControls(){return null;}\n");
 const explorerSource=await fs.readFile('src/chain/explorer.ts','utf8');
 await fs.writeFile(path.join(output,'chain/explorer.mjs'),ts.transpileModule(explorerSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText);
-for(const name of ['model','DemoState','Dashboard','RiderPage','RoleTabs','RiderDirectory','RacingBudget','ShopBasket','FanSupport','Modal','TransactionResultModal','CommunityImpact']){
+for(const name of ['model','DemoState','Dashboard','RiderPage','RoleTabs','RiderDirectory','RacingBudget','ShopBasket','FanSupport','SupportLifecycle','Modal','TransactionResultModal','CommunityImpact']){
  const source=await fs.readFile(`src/${name}.ts${name==='model'?'':'x'}`,'utf8');
  let code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+ code=code.replace(/from ['"]@solana\/wallet-adapter-react['"]/g,"from './walletStub'");
  code=code.replace(/import ['"]\.\/[^'"]+\.css['"];?/g,'').replace(/from ['"]\.\/([^'"]+)['"]/g,(_,name)=>`from './${name}.mjs'`);
  await fs.writeFile(path.join(output,name+'.mjs'),code);
 }
+await fs.writeFile(path.join(output,'walletStub.mjs'),"export const useConnection=()=>({connection:globalThis.__impactConnection ||= {}});\n");
 const dom=new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',{url:'https://example.test/racer',pretendToBeVisual:true});
 for(const name of ['location','window','document','HTMLElement','HTMLDialogElement','HTMLVideoElement','Element','SVGElement','Node','MutationObserver','localStorage'])Object.defineProperty(globalThis,name,{value:dom.window[name],configurable:true,writable:true});
 window.matchMedia=()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}});
@@ -166,8 +171,8 @@ test('click Community Impact opens its dialog and progresses without changing sa
  assert.match(document.querySelector('.shop-basket-confirmation').textContent,/€10/,'first verified commitment stays visible');
  assert.match(document.querySelector('.shop-basket [role=alert]').textContent,/rejected/i,'later rejection is reported');
  let resolveFan;let fanCalls=0;const fanRequests=[];
- const fanIntegration={...confirmedView,cluster:'devnet',runMerchantAction:(id,cents,onProgress)=>{
-   fanCalls++;fanRequests.push([id,cents]);onProgress({stage:'awaiting-wallet'});
+ const fanIntegration={...confirmedView,cluster:'devnet',runFanAction:(id,units,onProgress)=>{
+   fanCalls++;fanRequests.push([id,units]);onProgress({stage:'awaiting-wallet'});
    return new Promise(resolve=>{resolveFan=resolve})}};
  await renderDashboard('fan',fanIntegration);
  assert.equal(document.querySelector('.dash-tabs a[aria-current=page]').getAttribute('href'),'/fan');
@@ -177,14 +182,14 @@ test('click Community Impact opens its dialog and progresses without changing sa
  assert.equal(document.querySelector('.fan-support-success'),null,'Fan success waits for verification');
  assert.equal(document.querySelector('a[href*="explorer.solana.com/tx"]'),null);
  assert.equal(document.querySelector('.fan-support').textContent.includes('SET UP FAN TOKEN ACCOUNT'),false);
- assert.doesNotMatch(document.querySelector('.refined-dashboard').textContent,/gsUSDC|token account|Direct fan tokens/i);
+ assert.match(document.querySelector('.fan-support').textContent,/gsUSDC/);
  await act(async()=>{const input=document.querySelector('#fan-support-amount');const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;setter.call(input,'50');input.dispatchEvent(new window.Event('input',{bubbles:true}))});
  await act(async()=>{document.querySelector('.support-confirm').click();document.querySelector('.support-confirm').click()});
- assert.equal(fanCalls,1,'duplicate Fan clicks submit one sponsorship');
- assert.deepEqual(fanRequests,[[chainExpense.id,5000]],'Fan uses selected expense and exact EUR cents');
+ assert.equal(fanCalls,1,'duplicate Fan clicks submit one payment');
+ assert.deepEqual(fanRequests,[[chainExpense.id,50000000n]],'Fan uses selected expense and exact token base units');
  assert.equal(document.querySelector('.support-confirm').disabled,true);
  assert.equal(document.querySelector('.fan-support-success'),null,'wallet approval alone is not success');
- await act(async()=>resolveFan({signature:'2'.repeat(88),address:{toBase58:()=>wallet}}));
+ await act(async()=>resolveFan({signature:'2'.repeat(88),amount:50000000n,receipt:{toBase58:()=>wallet}}));
  assert.match(document.querySelector('.fan-support-success').textContent,/verified/);
  assert.match(document.querySelector('.fan-support-success a').getAttribute('href'),/explorer\.solana\.com\/tx\/2+\?cluster=devnet/);
  assert.equal(localStorage.getItem(STORAGE_KEY),JSON.stringify(state),'switching dashboards and modes preserves Demo data');

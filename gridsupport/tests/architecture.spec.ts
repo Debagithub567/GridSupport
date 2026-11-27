@@ -13,13 +13,14 @@ const le64 = (value: bigint) => { const buffer = Buffer.alloc(8); buffer.writeBi
 const pda = (...seeds: Buffer[]) => PublicKey.findProgramAddressSync(seeds, programId)[0];
 const utf8 = (value: string) => Buffer.from(value, "utf8");
 
-test("IDL exposes exactly the approved five interfaces and arguments", () => {
+test("IDL exposes the support lifecycle interfaces and arguments", () => {
   const expected: Record<string, string[]> = {
     initialize_rider: [],
+    acknowledge_delivery: [],
     create_season: ["budget_cents", "title_hash"],
     add_expense: ["estimated_cost_cents", "category", "description_hash"],
     sponsor_expense: ["amount_cents"],
-    contribute_direct: ["amount"],
+    contribute_direct: ["amount", "nonce"],
   };
   assert.deepEqual(idl.instructions.map((ix: any) => ix.name).sort(), Object.keys(expected).sort());
   for (const ix of idl.instructions) {
@@ -29,18 +30,19 @@ test("IDL exposes exactly the approved five interfaces and arguments", () => {
   }
   const accounts: Record<string, string[]> = {
     initialize_rider: ["rider", "rider_profile", "system_program"],
+    acknowledge_delivery: ["rider", "rider_profile", "season", "expense", "sponsorship", "delivery", "system_program"],
     create_season: ["rider", "rider_profile", "season", "system_program"],
     add_expense: ["rider", "rider_profile", "season", "expense", "system_program"],
     sponsor_expense: ["merchant", "season", "expense", "sponsorship", "system_program"],
-    contribute_direct: ["fan", "rider_profile", "mock_usdc_mint", "fan_token_account", "rider_token_account", "token_program"],
+    contribute_direct: ["fan", "rider_profile", "mock_usdc_mint", "fan_token_account", "rider_token_account", "token_program", "season", "expense", "contribution", "system_program"],
   };
   for (const ix of idl.instructions) {
     assert.deepEqual(ix.accounts.map((account: any) => account.name), accounts[ix.name]);
   }
 });
 
-test("IDL account fields retain the four fixed-width layouts", () => {
-  const sizes: Record<string, number> = { RiderProfile: 41, Season: 98, Expense: 106, Sponsorship: 97 };
+test("IDL account fields retain the fixed-width account layouts", () => {
+  const sizes: Record<string, number> = { RiderProfile: 41, Season: 98, Expense: 106, Sponsorship: 97, Contribution: 226, Delivery: 81 };
   const scalarSize = (type: any): number => {
     if (type === "pubkey") return 32;
     if (type === "u64" || type === "i64") return 8;

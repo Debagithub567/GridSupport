@@ -12,6 +12,13 @@ if (requestedCluster !== 'localnet' && requestedCluster !== 'devnet') {
 
 export const cluster: GridCluster = requestedCluster;
 export const demoEnabled = runtimeEnv.VITE_ENABLE_DEMO === 'true';
-export const endpoint = runtimeEnv.VITE_SOLANA_RPC_URL ||
-  (cluster === 'localnet' ? 'http://127.0.0.1:8899' : clusterApiUrl('devnet'));
+const rpcOverride = runtimeEnv.VITE_SOLANA_RPC_URL?.trim();
+const publicDevnet = clusterApiUrl('devnet');
+// Explicit public-devnet fallback also needs the local relay for browser CORS.
+// Custom RPC endpoints retain their existing override behavior.
+const useLocalProxy = cluster === 'devnet' && typeof window !== 'undefined' &&
+  (runtimeEnv.DEV || runtimeEnv.VITE_USE_RPC_PROXY === 'true') &&
+  (!rpcOverride || rpcOverride.replace(/\/$/, '') === publicDevnet);
+export const endpoint = useLocalProxy ? new URL('/solana-rpc', window.location.origin).href :
+  rpcOverride || (cluster === 'localnet' ? 'http://127.0.0.1:8899' : publicDevnet);
 export const programId = new PublicKey(idl.address);

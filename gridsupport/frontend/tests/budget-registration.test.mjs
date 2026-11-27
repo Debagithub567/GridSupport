@@ -157,10 +157,10 @@ test('original budget accounting keeps the €50 extra separate and Fan support 
   snapshot.expenses[0].committedCoverageCents = 6000n;
   snapshot.expenses[2].committedCoverageCents = 10000n;
   const ids = (await matchingBudgetExpenses(snapshot,plan)).map(item => item.match.address.toBase58());
-  const receipt = {signature:'2'.repeat(88),rider:f.rider.toBase58(),fan:'fan',source:'source',amount:'20000000'};
+  const receipt = {address:'2'.repeat(44),expense:ids[0],rider:f.rider.toBase58(),fan:'fan',source:'source',amount:'20000000'};
   const totals = fundingTotals(snapshot,[receipt],ids);
-  assert.deepEqual({required:totals.requiredCents,merchant:totals.merchantCents,fan:totals.fanCents,
+  assert.deepEqual({required:totals.requiredCents,merchant:totals.merchantCents,fan:totals.fanUnits,
     remaining:totals.remainingCents,extra:totals.extraCents,count:totals.extraCount},
-    {required:100000,merchant:16000,fan:2000,remaining:82000,extra:5000,count:1});
+    {required:100000,merchant:16000,fan:20000000n,remaining:84000,extra:5000,count:1});
   assert.equal(snapshot.expenses[0].committedCoverageCents,6000n,'Fan support does not alter a card');
 });

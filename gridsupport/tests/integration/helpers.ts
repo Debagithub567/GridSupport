@@ -121,6 +121,9 @@ export function instruction(
 ): TransactionInstruction {
   const definition = idl.instructions.find((entry) => entry.name === name);
   assert.ok(definition, `Unknown instruction ${name}`);
+  if (name === "contribute_direct" && args.nonce === undefined) {
+    args = {...args, nonce: Keypair.generate().publicKey.toBuffer().readBigUInt64LE(0)};
+  }
   const data = Buffer.concat([
     Buffer.from(definition.discriminator),
     ...definition.args.map((field) => encodeField(field, args[field.name])),
@@ -128,6 +131,11 @@ export function instruction(
   const supplied: Record<string, PublicKey> = {
     system_program: SystemProgram.programId, token_program: TOKEN_PROGRAM_ID, ...accounts,
   };
+  if (name === "contribute_direct") {
+    supplied.season ??= PROGRAM_ID;
+    supplied.expense ??= PROGRAM_ID;
+    supplied.contribution ??= pda(Buffer.from("contribution"), supplied.fan.toBuffer(), le64(BigInt(args.nonce as bigint)));
+  }
   const keys = definition.accounts.map((account) => {
     const pubkey = supplied[account.name];
     assert.ok(pubkey instanceof PublicKey, `Missing account ${account.name}`);

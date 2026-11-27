@@ -16,3 +16,6 @@ export const expensePda = (season: PublicKey, index: bigint) =>
   PublicKey.findProgramAddressSync([new TextEncoder().encode('expense'), season.toBytes(), u64le(index)], programId)[0];
 export const sponsorshipPda = (expense: PublicKey, index: bigint) =>
   PublicKey.findProgramAddressSync([new TextEncoder().encode('sponsorship'), expense.toBytes(), u64le(index)], programId)[0];
+
+export const contributionPda = (fan: PublicKey, nonce: bigint) =>
+  PublicKey.findProgramAddressSync([new TextEncoder().encode("contribution"), fan.toBytes(), u64le(nonce)], programId)[0];

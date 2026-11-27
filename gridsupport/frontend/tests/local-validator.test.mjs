@@ -12,9 +12,9 @@ import {contributeDirect, parseMockUsdc, prepareFanTokenAccount, LOCAL_MOCK_USDC
 import {discoverRiderDirectory} from '../src/chain/riderDirectory.ts';
 import {sha256Text} from '../src/chain/metadata.ts';
 import {explorerTransactionUrl} from '../src/chain/explorer.ts';
-import {expensePda, sponsorshipPda, riderProfilePda} from '../src/chain/pdas.ts';
+import {expensePda, sponsorshipPda, riderProfilePda, contributionPda} from '../src/chain/pdas.ts';
 import {confirmBudget} from '../src/chain/budget.ts';
-import {saveFanReceipt, verifiedFanReceipts} from '../src/chain/fanReceipts.ts';
+import {verifiedFanReceipts} from '../src/chain/fanReceipts.ts';
 
 const rpc = process.env.GRIDSUPPORT_LOCAL_RPC;
 const mintAuthorityPath = process.env.GRIDSUPPORT_LOCAL_MINT_AUTHORITY;
@@ -139,7 +139,7 @@ test('signed Fan mock-USDC transfer on an isolated local validator', {skip: !rpc
   const riderCtx = {program, connection, rider: rider.publicKey, send: sendBy(rider), onProgress: () => {}};
   await initializeRider(riderCtx);
   await createSeason(riderCtx, 50000, 'Fan token test');
-  await addExpense(riderCtx, 50000, 1, 'Merchant coverage remains separate');
+  const attributed = await addExpense(riderCtx, 50000, 1, 'Merchant coverage remains separate');
   const setupProgress = [];
   const fanToken = await prepareFanTokenAccount({program, connection, fan: fan.publicKey, send: sendBy(fan),
     onProgress: value => setupProgress.push(value.stage)});
@@ -154,8 +154,8 @@ test('signed Fan mock-USDC transfer on an isolated local validator', {skip: !rpc
   const progress = [];
   const ctx = {program, connection, fan: fan.publicKey, send: sendBy(fan), onProgress: value => progress.push(value.stage)};
   const amount = parseMockUsdc('1.234432');
-  const transferred = await contributeDirect(ctx, rider.publicKey, amount);
-  assert.deepEqual(progress, ['awaiting-wallet', 'submitted', 'confirming', 'verifying']);
+  const transferred = await contributeDirect(ctx, rider.publicKey, amount, attributed.address);
+  assert.deepEqual(progress, ['awaiting-wallet', 'submitted', 'confirming', 'verifying', 'confirmed']);
   assert.equal(transferred.balances.fan, 98_765_568n);
   assert.equal(transferred.balances.rider, amount);
   assert.equal((await getAccount(connection, fanToken.address)).amount, 98_765_568n);
@@ -170,9 +170,10 @@ test('signed Fan mock-USDC transfer on an isolated local validator', {skip: !rpc
   await assert.rejects(contributeDirect(rejectedCtx, rider.publicKey, 1n), /rejected/);
 
   const accounts = {fan: fan.publicKey, riderProfile: riderProfilePda(rider.publicKey), mockUsdcMint: LOCAL_MOCK_USDC_MINT,
-    fanTokenAccount: fanToken.address, riderTokenAccount: riderAta, tokenProgram: TOKEN_PROGRAM_ID};
+    fanTokenAccount: fanToken.address, riderTokenAccount: riderAta, tokenProgram: TOKEN_PROGRAM_ID, season: null, expense: null,
+    contribution: contributionPda(fan.publicKey, 999n), systemProgram: SystemProgram.programId};
   const badRaw = async (overrides, signer = fan) => {
-    const instruction = await program.methods.contributeDirect(new BN(1)).accountsStrict({...accounts, ...overrides}).instruction();
+    const instruction = await program.methods.contributeDirect(new BN(1), new BN(999)).accountsStrict({...accounts, ...overrides}).instruction();
     const latest = await connection.getLatestBlockhash('confirmed');
     const transaction = new Transaction({feePayer: fan.publicKey, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight}).add(instruction);
     transaction.sign(signer);
@@ -181,7 +182,7 @@ test('signed Fan mock-USDC transfer on an isolated local validator', {skip: !rpc
   await assert.rejects(badRaw({mockUsdcMint: Keypair.generate().publicKey}), /Simulation failed|custom program error/i);
   await assert.rejects(badRaw({tokenProgram: SystemProgram.programId}), /Simulation failed|custom program error/i);
   await assert.rejects(badRaw({riderTokenAccount: fanToken.address}), /Simulation failed|custom program error/i);
-  const wrongSignerInstruction = await program.methods.contributeDirect(new BN(1)).accountsStrict({...accounts, fan: Keypair.generate().publicKey}).instruction();
+  const wrongSignerInstruction = await program.methods.contributeDirect(new BN(1), new BN(999)).accountsStrict({...accounts, fan: Keypair.generate().publicKey}).instruction();
   const latest = await connection.getLatestBlockhash('confirmed');
   const wrongSigner = new Transaction({feePayer: fan.publicKey, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight}).add(wrongSignerInstruction);
   wrongSigner.sign(fan);
@@ -226,7 +227,7 @@ test('signed Shop sponsorship workflow on an isolated local validator', {skip: !
   assert.equal(first.snapshot.expenses[0].committedCoverageCents, 1234n);
   assert.equal(first.snapshot.expenses[0].sponsorships[0].merchant.toBase58(), merchant.publicKey.toBase58());
   assert.equal(first.snapshot.expenses[0].sponsorships[0].amountCents, 1234n);
-  assert.deepEqual(progress, ['awaiting-wallet', 'submitted', 'confirming', 'verifying']);
+  assert.deepEqual(progress, ['awaiting-wallet', 'submitted', 'confirming', 'verifying', 'confirmed']);
   assert.equal(explorerTransactionUrl(first.signature, 'localnet', rpc), null);
   const second = await sponsorExpense(shopCtx, rider.publicKey, expense.address, 67);
   assert.equal(second.address.toBase58(), sponsorshipPda(expense.address, 1n).toBase58());
@@ -275,7 +276,7 @@ test('signed Shop sponsorship workflow on an isolated local validator', {skip: !
   console.log('Local validator confirmed Shop signatures:', [first.signature, second.signature, full.signature].join(' '));
 });
 
-test('Shopkeeper and Fan sign the same expense sponsorship path without double counting', {skip: !rpc}, async () => {
+test('two supporter wallets can record independent in-kind commitments without double counting', {skip: !rpc}, async () => {
   const connection = new Connection(rpc, 'confirmed');
   const rider = Keypair.generate(), shop = Keypair.generate(), fan = Keypair.generate();
   for (const signer of [rider, shop, fan]) {
@@ -406,22 +407,11 @@ test('judge walkthrough confirms a resumable €1,000 budget, €50 in-kind supp
     assert.equal((await getAccount(connection, getAssociatedTokenAddressSync(LOCAL_MOCK_USDC_MINT, rider.publicKey))).amount, 50_000_000n);
     assert.equal((await fetchRiderSnapshot(program, rider.publicKey)).expenses[2].committedCoverageCents, 5000n,
       'fan tokens never change merchant coverage');
-    const storage = new Map();
-    const previousStorage = globalThis.localStorage;
-    globalThis.localStorage = {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value)};
-    try {
-      saveFanReceipt({signature: transferred.signature, rider: rider.publicKey.toBase58(), fan: fan.publicKey.toBase58(),
-        source: transferred.source.toBase58(), amount: transferred.amount.toString()});
-      const receipts = await verifiedFanReceipts(connection, program, rider.publicKey);
-      assert.equal(receipts.length, 1);
-      assert.equal(BigInt(receipts[0].amount), 50_000_000n);
-      assert.equal(5000 + Number(BigInt(receipts[0].amount) / 10000n), 10000, 'combined presentation support is €100');
-      storage.clear();
-      const otherBrowser = await verifiedFanReceipts(connection, program, rider.publicKey);
-      assert.deepEqual(otherBrowser, receipts, 'Rider discovers verified Fan support without the Fan browser storage');
-      saveFanReceipt({...receipts[0], amount: '51000000'});
-      assert.deepEqual(await verifiedFanReceipts(connection, program, rider.publicKey), receipts,
-        'tampered browser data cannot change verified chain totals');
-    } finally {globalThis.localStorage = previousStorage}
+    const receipts = await verifiedFanReceipts(connection, program, rider.publicKey);
+    assert.equal(receipts.length, 1);
+    assert.equal(BigInt(receipts[0].amount), 50_000_000n);
+    assert.equal(receipts[0].address, transferred.receipt.toBase58());
+    const otherBrowser = await verifiedFanReceipts(connection, program, rider.publicKey);
+    assert.deepEqual(otherBrowser, receipts, 'Rider discovers persistent receipts without browser storage');
     console.log('Judge walkthrough confirmed signatures:', [sponsorship.signature, transferred.signature].join(' '));
   });

@@ -87,3 +87,6 @@
 .budget-progress a{margin-left:12px}
 .racing-budget input[readonly],.racing-budget select:disabled{opacity:.7;cursor:default}
 @media(max-width:700px){.rider-funding-summary{padding:20px}.rider-registration>.text-link{margin-left:0}.budget-progress a{display:block;margin-left:0}}
+
+/* Expense sharing reuses the existing dashboard palette and controls. */
+.expense-sharing{margin-top:1rem;min-width:0;max-width:100%}.expense-share-actions{display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:.8rem}.expense-sharing .field-label{display:block}.expense-sharing input{display:block;width:100%;margin-top:.4rem;font-size:.75rem}.expense-sharing [role=status]{font-size:.8rem;min-height:1.2em}.shared-expense-page details code{overflow-wrap:anywhere}.shared-expense-page .dash-profile small{display:block;line-height:1.5}.shared-expense-page>.text-link{margin-bottom:1rem}

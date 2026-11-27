@@ -24,11 +24,33 @@ Select a rider, check one or more expenses, and enter a separate EUR amount for 
 
 ## Fan support
 
-Select a registered rider, choose one verified expense and enter an amount in EUR. Fan uses the same `sponsor_expense` adapter as Shopkeeper, with the connected Fan wallet as signer. Success appears only after transaction confirmation and verification of the sponsorship account and updated coverage. The contract records a sponsorship and does not distinguish Fan from Shopkeeper signers; no token transfer occurs in this dashboard flow. Devnet signatures link to Solana Explorer.
+Select a registered rider and verified expense, then enter gsUSDC with up to six decimal places. Fan reuses `contribute_direct`, which transfers standard SPL tokens to the selected rider's canonical token account and creates an immutable Contribution receipt atomically. The adapter shows **Payment received** only after confirmed transaction verification checks the exact instruction, token debit/credit, and matching receipt. No rider acknowledgement is needed. A verified receipt makes its signer eligible for the Verified Supporter badge for that rider. Tokens remain separate from EUR in-kind coverage; there is no exchange-rate assumption or reward distribution.
+
+The devnet mint is pinned consistently in `constants.rs` and `fanTransactions.ts`; the local test feature uses an isolated mint. The approved mint must have six actual decimals, which both the program and client validate. Set `VITE_SOLANA_CLUSTER=devnet` to use devnet after the revised contract is deployed. No deployment is included in this change.
+
+## Completed in-kind support and expense links
+
+Riders can confirm receipt of each in-kind sponsorship once with `acknowledge_delivery`. Its separate Delivery PDA preserves existing Sponsorship layouts. Shop displays pending or rider-confirmed delivery and grants recognition only for confirmed deliveries, not promises. Token payments never use this instruction.
+
+Expense share controls provide Copy Link, WhatsApp (compose only), and native Share with copy/manual-selection fallback. Links open `/expense/<actualExpensePDA>?rider=<wallet>&cluster=<network>&program=<programId>`; older `/fan?expense=...` links open the same public page. It reads the expense directly, validates its canonical season/rider/profile and sponsorship accounts, and never queries token mints or new Contribution/Delivery accounts. No wallet, local metadata, directory scan or contract upgrade is required. The page shows verified current in-kind commitments and refreshes every 20 seconds, on focus, or with Refresh Progress. Commitments are labelled as promises, not delivered goods or payments. Unknown custom descriptions and rider names have explicit generic/address-based fallbacks. Invalid, missing, cross-rider and other-network links show errors.
+
+For testing on this computer:
+
+```sh
+cd frontend
+npm run dev:sharing
+# Or verify the production build:
+npm run build:sharing
+npm run preview:sharing
+```
+
+Development runs at `http://127.0.0.1:5173`; production preview runs at `http://127.0.0.1:5174`. These scripts select devnet and use a fixed same-origin RPC relay because the existing RPC override can reject browser CORS preflights. They leave `.env.local` untouched and do not sign or broadcast transactions. The relay is provided by Vite for local dev/preview only. A hosted static production site must use a browser-compatible `VITE_SOLANA_RPC_URL` or supply its own `/solana-rpc` relay; `build:sharing` is intended for local production preview. Loopback URLs work in another browser on the same computer, not on a recipient’s phone.
+
+Run `npm run test:sharing` for account/link/fallback tests. Set `CHROME_BIN` to a Chromium binary and `SHARING_TEST_URL` to an existing expense URL, then run `npm run test:sharing:browser` for read-only browser checks. This covers fresh browser contexts, direct navigation/reload, actual clipboard access, WhatsApp compose URL, native payload via a browser API stub, unsupported/denied copy fallback, legacy links and errors. It never sends a WhatsApp message or invokes a wallet.
 
 ## Readable metadata and presentation
 
-Season and expense descriptions are SHA-256 hashes on-chain. This browser stores readable season and expense labels under cluster, program and PDA keys, and checks stored season/description hashes against chain data. Rider names are browser-local and cannot be verified from this account schema; unknown riders retain numbered fallbacks. Both Shopkeeper and Fan expense support is counted once from verified sponsorship accounts. Demo fixtures remain available with `VITE_ENABLE_DEMO=true`; that flag exposes the old Demo controls for offline rehearsal. Community Effect is illustrative and does not write to Solana. The victory MP4 is absent, so the existing fallback plays.
+Season and expense descriptions are SHA-256 hashes on-chain. This browser stores readable season and expense labels under cluster, program and PDA keys, and checks stored season/description hashes against chain data. Rider names are browser-local and cannot be verified from this account schema; unknown riders retain numbered fallbacks. Only in-kind sponsorship commitments count toward EUR coverage. Token receipts are loaded from filtered program accounts, without browser storage or transaction-history limits. Demo fixtures remain available with `VITE_ENABLE_DEMO=true`; that flag exposes the old Demo controls for offline rehearsal. Community Effect is illustrative and does not write to Solana. The tracked victory MP4 and GIF remain unchanged.
 
 The [judge demo runbook](../docs/architecture/JUDGE_DEMO_RUNBOOK.md) gives local commands, the expense-sponsorship walkthrough, recovery and browser wallet limitations.
 

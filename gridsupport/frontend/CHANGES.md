@@ -55,3 +55,19 @@ Initialized animation timing from the first animation-frame callback and clamped
 - Stabilized the Solana connection and read program, removed Rider polling and focus refreshes, deduplicated concurrent reads, and retained verified Rider data during explicit background refreshes.
 - Connected Fan now selects an expense and uses the same verified `sponsor_expense` adapter as Shopkeeper with its own wallet signer. The Fan screen no longer offers token account setup or direct token transfer. The contract itself remains unchanged.
 - Rider expense coverage counts verified sponsorship accounts from either signer once. The original budget and additional expenses remain separate. Shopkeeper and Community Effect flows are preserved.
+
+## Hackathon support lifecycle — mock-token payments
+
+- Reused and extended `contribute_direct` with atomic persistent receipts and optional validated expense attribution. Connected Fan sends mock gsUSDC, verifies its confirmed instruction, debit/credit and receipt, and displays completed-support recognition.
+- Removed the token-to-EUR accounting conversion. Shop commitments remain in-kind and use the existing adapter; a separate rider-only delivery acknowledgement controls completed-delivery recognition.
+- Added shareable expense links, public viewing, receipt discovery across browsers, and preserved existing styles and media.
+- Updated the bundled IDL/type. The changed `contribute_direct(amount, nonce)` account list requires the matching program build; existing account layouts are preserved. No deployment or Devnet transactions were performed.
+
+## Expense sharing verification
+
+- Added a public `/expense/<PDA>` page, direct reads of existing V1 accounts, canonical rider/expense validation, live in-kind progress, and honest fallback labels. Old Fan-query links remain readable. The page does not mount payment/fulfillment hooks and needs no upgraded deployed program.
+- Added reusable Copy Link, WhatsApp compose and native Share controls with clipboard and manual-selection fallbacks. Preserved existing imagery and dashboard styling.
+- Added a fixed local devnet RPC relay and explicit sharing-preview scripts, leaving private environment settings untouched, to handle browser CORS restrictions.
+- Added unit/account tests and a Chromium check against an existing devnet expense. No token setup, wallet signing, contract deployment or fulfillment actions are part of this step.
+
+Sharing verification: 42 frontend tests passed; TypeScript and the production sharing build passed. A read-only Chromium run against the existing devnet expense `5o7AYWvw8KwVRV7wh8NvhnrUmKFqtTtoS1yCJvxXihL2` passed direct load/reload, fresh browser contexts, actual clipboard, WhatsApp URL, native API payload/fallback logic, legacy links, and invalid/missing-expense checks. At verification it showed €200 estimated, €120 committed and €80 uncommitted (60%, two sponsorships). No chain state was changed. Native platform UI and sending a WhatsApp message remain manual user actions.

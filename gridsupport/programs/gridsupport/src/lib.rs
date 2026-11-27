@@ -38,7 +38,15 @@ pub mod gridsupport {
         instructions::sponsor_expense::handle(ctx, amount_cents)
     }
 
-    pub fn contribute_direct(ctx: Context<ContributeDirect>, amount: u64) -> Result<()> {
-        instructions::contribute_direct::handle(ctx, amount)
+    pub fn contribute_direct(
+        ctx: Context<ContributeDirect>,
+        amount: u64,
+        nonce: u64,
+    ) -> Result<()> {
+        instructions::contribute_direct::handle(ctx, amount, nonce)
+    }
+
+    pub fn acknowledge_delivery(ctx: Context<AcknowledgeDelivery>) -> Result<()> {
+        instructions::acknowledge_delivery::handle(ctx)
     }
 }

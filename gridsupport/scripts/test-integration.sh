@@ -11,4 +11,5 @@ restore_default_build() {
 trap restore_default_build EXIT
 
 anchor build --arch v0 --tools-version v1.54 -- --features local-test-mint
+cargo test --offline --features local-test-mint
 npm run test:integration:run

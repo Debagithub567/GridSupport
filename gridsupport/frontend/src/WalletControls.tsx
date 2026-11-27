@@ -14,7 +14,15 @@ export function WalletProviders({children}: {children: ReactNode}) {
   const connectionConfig = useMemo(() => ({commitment: 'confirmed' as const}), []);
   const [error, setError] = useState('');
   return <ConnectionProvider endpoint={endpoint} config={connectionConfig}>
-    <WalletProvider wallets={wallets} autoConnect={false} onError={failure => setError(failure.message)}>
+    <WalletProvider wallets={wallets} autoConnect={false} onError={(failure, adapter) => {
+  console.error('[wallet provider error]', {
+    wallet: adapter?.name,
+    error: failure,
+    cause: failure.cause,
+    stack: failure.stack,
+  });
+  setError(failure.message);
+}}>
       <WalletErrors.Provider value={{error, setError}}>{children}</WalletErrors.Provider>
     </WalletProvider>
   </ConnectionProvider>;

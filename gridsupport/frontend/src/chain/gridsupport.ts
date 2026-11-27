@@ -13,6 +13,159 @@ export type Gridsupport = {
   },
   "instructions": [
     {
+      "name": "acknowledgeDelivery",
+      "discriminator": [
+        140,
+        138,
+        70,
+        11,
+        160,
+        225,
+        103,
+        152
+      ],
+      "accounts": [
+        {
+          "name": "rider",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "riderProfile",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  105,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "rider"
+              }
+            ]
+          }
+        },
+        {
+          "name": "season",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  97,
+                  115,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "riderProfile"
+              }
+            ]
+          }
+        },
+        {
+          "name": "expense",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  120,
+                  112,
+                  101,
+                  110,
+                  115,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "season"
+              },
+              {
+                "kind": "account",
+                "path": "expense.expenseId",
+                "account": "expense"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sponsorship",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114,
+                  115,
+                  104,
+                  105,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "expense"
+              },
+              {
+                "kind": "account",
+                "path": "sponsorship.sponsorshipId",
+                "account": "sponsorship"
+              }
+            ]
+          }
+        },
+        {
+          "name": "delivery",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  105,
+                  118,
+                  101,
+                  114,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsorship"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "addExpense",
       "discriminator": [
         171,
@@ -143,6 +296,7 @@ export type Gridsupport = {
       "accounts": [
         {
           "name": "fan",
+          "writable": true,
           "signer": true
         },
         {
@@ -181,11 +335,60 @@ export type Gridsupport = {
         {
           "name": "tokenProgram",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "season",
+          "optional": true
+        },
+        {
+          "name": "expense",
+          "optional": true
+        },
+        {
+          "name": "contribution",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  114,
+                  105,
+                  98,
+                  117,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "fan"
+              },
+              {
+                "kind": "arg",
+                "path": "nonce"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
           "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "nonce",
           "type": "u64"
         }
       ]
@@ -418,6 +621,32 @@ export type Gridsupport = {
   ],
   "accounts": [
     {
+      "name": "contribution",
+      "discriminator": [
+        182,
+        187,
+        14,
+        111,
+        72,
+        167,
+        242,
+        212
+      ]
+    },
+    {
+      "name": "delivery",
+      "discriminator": [
+        121,
+        32,
+        31,
+        112,
+        7,
+        74,
+        193,
+        19
+      ]
+    },
+    {
       "name": "expense",
       "discriminator": [
         49,
@@ -471,6 +700,19 @@ export type Gridsupport = {
     }
   ],
   "events": [
+    {
+      "name": "deliveryAcknowledged",
+      "discriminator": [
+        100,
+        161,
+        167,
+        153,
+        152,
+        238,
+        46,
+        28
+      ]
+    },
     {
       "name": "directContribution",
       "discriminator": [
@@ -640,6 +882,108 @@ export type Gridsupport = {
     }
   ],
   "types": [
+    {
+      "name": "contribution",
+      "docs": [
+        "Created only by a successful checked token transfer. No acknowledgement is needed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "fan",
+            "type": "pubkey"
+          },
+          {
+            "name": "rider",
+            "type": "pubkey"
+          },
+          {
+            "name": "expense",
+            "docs": [
+              "Default pubkey denotes direct rider support without expense attribution."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "receivedAt",
+            "type": "i64"
+          },
+          {
+            "name": "decimals",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "delivery",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsorship",
+            "type": "pubkey"
+          },
+          {
+            "name": "rider",
+            "type": "pubkey"
+          },
+          {
+            "name": "receivedAt",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "deliveryAcknowledged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsorship",
+            "type": "pubkey"
+          },
+          {
+            "name": "rider",
+            "type": "pubkey"
+          },
+          {
+            "name": "receivedAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
     {
       "name": "directContribution",
       "type": {

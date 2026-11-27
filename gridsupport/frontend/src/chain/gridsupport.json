@@ -7,6 +7,159 @@
   },
   "instructions": [
     {
+      "name": "acknowledge_delivery",
+      "discriminator": [
+        140,
+        138,
+        70,
+        11,
+        160,
+        225,
+        103,
+        152
+      ],
+      "accounts": [
+        {
+          "name": "rider",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "rider_profile",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  105,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "rider"
+              }
+            ]
+          }
+        },
+        {
+          "name": "season",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  97,
+                  115,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "rider_profile"
+              }
+            ]
+          }
+        },
+        {
+          "name": "expense",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  120,
+                  112,
+                  101,
+                  110,
+                  115,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "season"
+              },
+              {
+                "kind": "account",
+                "path": "expense.expense_id",
+                "account": "Expense"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sponsorship",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114,
+                  115,
+                  104,
+                  105,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "expense"
+              },
+              {
+                "kind": "account",
+                "path": "sponsorship.sponsorship_id",
+                "account": "Sponsorship"
+              }
+            ]
+          }
+        },
+        {
+          "name": "delivery",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  105,
+                  118,
+                  101,
+                  114,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsorship"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "add_expense",
       "discriminator": [
         171,
@@ -137,6 +290,7 @@
       "accounts": [
         {
           "name": "fan",
+          "writable": true,
           "signer": true
         },
         {
@@ -175,11 +329,60 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "season",
+          "optional": true
+        },
+        {
+          "name": "expense",
+          "optional": true
+        },
+        {
+          "name": "contribution",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  116,
+                  114,
+                  105,
+                  98,
+                  117,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "fan"
+              },
+              {
+                "kind": "arg",
+                "path": "nonce"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
           "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "nonce",
           "type": "u64"
         }
       ]
@@ -412,6 +615,32 @@
   ],
   "accounts": [
     {
+      "name": "Contribution",
+      "discriminator": [
+        182,
+        187,
+        14,
+        111,
+        72,
+        167,
+        242,
+        212
+      ]
+    },
+    {
+      "name": "Delivery",
+      "discriminator": [
+        121,
+        32,
+        31,
+        112,
+        7,
+        74,
+        193,
+        19
+      ]
+    },
+    {
       "name": "Expense",
       "discriminator": [
         49,
@@ -465,6 +694,19 @@
     }
   ],
   "events": [
+    {
+      "name": "DeliveryAcknowledged",
+      "discriminator": [
+        100,
+        161,
+        167,
+        153,
+        152,
+        238,
+        46,
+        28
+      ]
+    },
     {
       "name": "DirectContribution",
       "discriminator": [
@@ -634,6 +876,108 @@
     }
   ],
   "types": [
+    {
+      "name": "Contribution",
+      "docs": [
+        "Created only by a successful checked token transfer. No acknowledgement is needed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "fan",
+            "type": "pubkey"
+          },
+          {
+            "name": "rider",
+            "type": "pubkey"
+          },
+          {
+            "name": "expense",
+            "docs": [
+              "Default pubkey denotes direct rider support without expense attribution."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "received_at",
+            "type": "i64"
+          },
+          {
+            "name": "decimals",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Delivery",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsorship",
+            "type": "pubkey"
+          },
+          {
+            "name": "rider",
+            "type": "pubkey"
+          },
+          {
+            "name": "received_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeliveryAcknowledged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsorship",
+            "type": "pubkey"
+          },
+          {
+            "name": "rider",
+            "type": "pubkey"
+          },
+          {
+            "name": "received_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
     {
       "name": "DirectContribution",
       "type": {

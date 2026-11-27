@@ -27,9 +27,11 @@ test('wallet switching clears selected Rider data while the new directory reques
         const snapshot={...original,expenses:original.expenses.map(item=>({...item,committedCoverageCents:BigInt(cents),sponsorshipCount:1n}))};
         globalThis.__directorySnapshots.set(rider.toBase58(),snapshot);
         return {signature:'2'.repeat(88),address:expense,snapshot};};`),
-      stub('fanTransactions', `export const approvedMockMint=null;export const contributeDirect=async()=>{};export const fetchTokenBalances=async()=>{};export const prepareFanTokenAccount=async()=>{};`),
+      stub('fanTransactions', `export const approvedMockMint=null;export const contributeDirect=async(ctx,rider,amount,expense)=>{globalThis.__fanCall={signer:ctx.fan.toBase58(),rider:rider.toBase58(),expense:expense.toBase58(),amount};return {signature:'2'.repeat(88),amount};};export const fetchTokenBalances=async()=>{};export const prepareFanTokenAccount=async()=>{};`),
       stub('riderDirectory', `export const directoryEntry=snapshot=>({rider:snapshot.rider,snapshot,profileAddress:snapshot.rider});export const discoverRiderDirectory=program=>globalThis.__directoryRequests(program);`),
       stub('budget', `export const confirmBudget=async()=>{};export const confirmAdditionalExpenses=async()=>{};`),
+      stub('expenseLinks', `export const parseExpenseLink=()=>null;`),
+      stub('deliveries', `export const verifiedDeliveries=async()=>[];export const acknowledgeDelivery=async()=>{};`),
       stub('fanReceipts', `export const saveFanReceipt=()=>{};export const verifiedFanReceipts=async()=>[];`),
       stub('metadata', `export const saveExpenseMetadata=()=>{};export const saveSeasonMetadata=()=>{};
         export const verifiedExpenseMetadata=async()=>undefined;export const verifiedSeasonTitle=async()=>undefined;export const riderName=()=>undefined;`),
@@ -98,11 +100,11 @@ test('wallet switching clears selected Rider data while the new directory reques
     await act(async () => {root.render(React.createElement(Harness)); await Promise.resolve()});
     await act(async () => {view.selectRider(riderA.toBase58()); await Promise.resolve()});
     let fanResult;
-    await act(async () => {fanResult = await view.runMerchantAction(expense.toBase58(), 5000, () => {})});
+    await act(async () => {fanResult = await view.runFanAction(expense.toBase58(), 50000000n, () => {})});
     assert.equal(fanResult.signature, '2'.repeat(88));
-    assert.deepEqual(globalThis.__sponsorCall, {signer:walletB.toBase58(),rider:riderA.toBase58(),
-      expense:expense.toBase58(),cents:5000}, 'Fan uses the Shopkeeper sponsorship adapter with its own wallet');
-    assert.equal(view.snapshot.expenses[0].committedCoverageCents, 5000n);
+    assert.deepEqual(globalThis.__fanCall, {signer:walletB.toBase58(),rider:riderA.toBase58(),
+      expense:expense.toBase58(),amount:50000000n}, 'Fan uses the token adapter with its own wallet');
+    assert.equal(view.snapshot.expenses[0].committedCoverageCents, 0n, 'token payments do not change coverage');
     await act(async () => {root.unmount()});
   } finally {
     dom.window.close();

@@ -1,12 +1,12 @@
-import {BN} from '@anchor-lang/core';
+import {BN, BorshInstructionCoder} from '@anchor-lang/core';
 import type {Program} from '@anchor-lang/core';
-import {PublicKey, Transaction} from '@solana/web3.js';
+import {PublicKey, SystemProgram, Transaction} from '@solana/web3.js';
 import type {Connection, AccountInfo} from '@solana/web3.js';
 import {ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync, getMint, unpackAccount} from '@solana/spl-token';
 import type {Gridsupport} from './gridsupport';
 import type {RiderSend} from './riderTransactions';
-import {riderProfilePda} from './pdas';
+import {riderProfilePda, seasonPda, contributionPda} from './pdas';
 import {cluster} from './config';
 
 export const MOCK_USDC_DECIMALS = 6;
@@ -18,7 +18,7 @@ export type FanProgress = {stage: 'awaiting-wallet' | 'submitted' | 'confirming'
 export type TokenBalances = {fan: bigint; rider: bigint | null; riderAta: PublicKey; fanAta: PublicKey | null; fanAtaExists: boolean};
 export type FanTransactionContext = {program: Program<Gridsupport>; connection: Connection; fan: PublicKey;
   send: RiderSend; onProgress: (value: FanProgress) => void};
-export type FanTransactionResult = {signature: string; rider: PublicKey; source: PublicKey; amount: bigint; balances: TokenBalances};
+export type FanTransactionResult = {signature: string; rider: PublicKey; source: PublicKey; amount: bigint; balances: TokenBalances; receipt: PublicKey; expense: PublicKey | null};
 
 export function parseMockUsdc(value: string): bigint {
   const raw = value.trim();
@@ -105,7 +105,7 @@ function metaAmount(balances: readonly {accountIndex: number; mint: string; uiTo
   return entry ? BigInt(entry.uiTokenAmount.amount) : null;
 }
 
-export async function contributeDirect(ctx: FanTransactionContext, rider: PublicKey, amount: bigint): Promise<FanTransactionResult> {
+export async function contributeDirect(ctx: FanTransactionContext, rider: PublicKey, amount: bigint, expense: PublicKey | null = null): Promise<FanTransactionResult> {
   if (amount <= 0n || amount > U64_MAX) throw new Error('Enter a valid positive mock-USDC amount.');
   if (!approvedMockMint) throw new Error('No approved mock-USDC mint is configured for this network.');
   const mint = await getMint(ctx.connection, approvedMockMint, 'confirmed', TOKEN_PROGRAM_ID);
@@ -119,9 +119,13 @@ export async function contributeDirect(ctx: FanTransactionContext, rider: Public
   const source = sources.find(account => account.amount >= amount);
   if (!source) throw new Error(sources.length ? 'Insufficient gsUSDC balance in one Fan token account. Ask the authorized test-token holder to fund it.' : 'Set up a standard SPL gsUSDC token account and ask the authorized test-token holder to fund it.');
   const destination = await riderToken(ctx.connection, rider, approvedMockMint);
-  const instruction = await ctx.program.methods.contributeDirect(new BN(amount.toString())).accountsStrict({
+  const nonceBytes = crypto.getRandomValues(new Uint8Array(8));
+  const nonce = new DataView(nonceBytes.buffer).getBigUint64(0, true);
+  const receipt = contributionPda(ctx.fan, nonce);
+  const instruction = await ctx.program.methods.contributeDirect(new BN(amount.toString()), new BN(nonce.toString())).accountsStrict({
     fan: ctx.fan, riderProfile: profile, mockUsdcMint: approvedMockMint, fanTokenAccount: source.address,
     riderTokenAccount: destination.address, tokenProgram: TOKEN_PROGRAM_ID,
+    season: expense ? seasonPda(profile) : null, expense, contribution: receipt, systemProgram: SystemProgram.programId,
   }).instruction();
   const {blockhash, lastValidBlockHeight} = await ctx.connection.getLatestBlockhash('confirmed');
   const transaction = new Transaction({feePayer: ctx.fan, blockhash, lastValidBlockHeight});
@@ -143,7 +147,17 @@ export async function contributeDirect(ctx: FanTransactionContext, rider: Public
       const record = await ctx.connection.getTransaction(signature, {commitment: 'confirmed', maxSupportedTransactionVersion: 0});
       if (record?.meta && !record.meta.err) {
         if (!('accountKeys' in record.transaction.message)) throw new Error('Expected the submitted legacy transaction.');
-        const keys = record.transaction.message.accountKeys;
+        const message = record.transaction.message;
+        const keys = message.accountKeys;
+        const submitted = message.instructions.some(ix => {
+          if (!keys[ix.programIdIndex]?.equals(ctx.program.programId) || ix.accounts.length !== instruction.keys.length ||
+            !instruction.keys.every((account, index) => keys[ix.accounts[index]]?.equals(account.pubkey))) return false;
+          const decoded = new BorshInstructionCoder(ctx.program.idl).decode(ix.data, 'base58');
+          const args = decoded?.data as {amount?: BN; nonce?: BN} | undefined;
+          return decoded?.name === 'contributeDirect' && args?.amount?.toString() === amount.toString() &&
+            args?.nonce?.toString() === nonce.toString() && ix.accounts[0] < message.header.numRequiredSignatures;
+        });
+        if (!submitted) throw new Error('Confirmed transaction does not contain the submitted payment instruction.');
         const sourceIndex = keys.findIndex(key => key.equals(source.address));
         const destinationIndex = keys.findIndex(key => key.equals(destination.address));
         const sourceBefore = metaAmount(record.meta.preTokenBalances, sourceIndex, approvedMockMint);
@@ -159,7 +173,19 @@ export async function contributeDirect(ctx: FanTransactionContext, rider: Public
             throw new Error('The fan source token account changed owner or mint.');
           }
           const balances = await fetchTokenBalances(ctx.connection, ctx.fan, rider);
-          if (balances.rider !== null) return {signature, rider, source: source.address, amount, balances};
+          const receiptInfo = await ctx.connection.getAccountInfo(receipt, 'confirmed');
+          if (!receiptInfo?.owner.equals(ctx.program.programId)) throw new Error('Contribution receipt is unavailable.');
+          const paid = ctx.program.coder.accounts.decode<{fan: PublicKey; rider: PublicKey; expense: PublicKey;
+            mint: PublicKey; source: PublicKey; recipient: PublicKey; amount: BN; nonce: BN; decimals: number}>('contribution', receiptInfo.data);
+          if (!paid.fan.equals(ctx.fan) || !paid.rider.equals(rider) || !paid.expense.equals(expense || PublicKey.default) ||
+            !paid.mint.equals(approvedMockMint) || !paid.source.equals(source.address) || !paid.recipient.equals(destination.address) ||
+            BigInt(paid.amount.toString()) !== amount || BigInt(paid.nonce.toString()) !== nonce || paid.decimals !== mint.decimals) {
+            throw new Error('Contribution receipt does not match the payment.');
+          }
+          if (balances.rider !== null) {
+            ctx.onProgress({stage: 'confirmed', signature});
+            return {signature, rider, source: source.address, amount, balances, receipt, expense};
+          }
         }
       }
     } catch {
@@ -167,5 +193,5 @@ export async function contributeDirect(ctx: FanTransactionContext, rider: Public
     }
     if (attempt < 4) await new Promise(resolve => setTimeout(resolve, 400));
   }
-  throw new Error(`Transaction ${signature} confirmed, but its token debit and credit could not be verified. Refresh token accounts before retrying.`);
+  throw new Error(`Transaction ${signature} confirmed, but its token debit, credit and receipt could not be verified. Refresh token accounts before retrying.`);
 }

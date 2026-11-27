@@ -193,9 +193,11 @@ impl Fixture {
         destination: Pubkey,
         program: Pubkey,
     ) -> Instruction {
+        static NEXT_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nonce = NEXT_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Instruction::new_with_bytes(
             gridsupport::id(),
-            &gridsupport::instruction::ContributeDirect { amount }.data(),
+            &gridsupport::instruction::ContributeDirect { amount, nonce }.data(),
             gridsupport::accounts::ContributeDirect {
                 fan: self.fan.pubkey(),
                 rider_profile: profile,
@@ -203,6 +205,18 @@ impl Fixture {
                 fan_token_account: source,
                 rider_token_account: destination,
                 token_program: program,
+                season: None,
+                expense: None,
+                contribution: Pubkey::find_program_address(
+                    &[
+                        b"contribution",
+                        self.fan.pubkey().as_ref(),
+                        &nonce.to_le_bytes(),
+                    ],
+                    &gridsupport::id(),
+                )
+                .0,
+                system_program: system_program::ID,
             }
             .to_account_metas(None),
         )
@@ -566,6 +580,12 @@ fn three_contributions_require_only_each_fan_signature() {
         spl_token::ID,
     );
     ix_b.accounts[0].pubkey = fan_b.pubkey();
+    let nonce = &ix_b.data[16..24];
+    ix_b.accounts[8].pubkey = Pubkey::find_program_address(
+        &[b"contribution", fan_b.pubkey().as_ref(), nonce],
+        &gridsupport::id(),
+    )
+    .0;
     let third = send(&mut f.svm, &fan_b, ix_b).unwrap();
     assert_eq!(token_account(&f.svm, f.source).amount, 17_000_000);
     assert_eq!(token_account(&f.svm, source_b).amount, 0);

@@ -24,6 +24,7 @@ export default function RiderDirectory({riders, status, error, selectedAddress, 
       <button type="button" className="rider-directory-refresh" onClick={onRefresh} disabled={disabled || status === 'loading'} aria-label="Refresh riders"><RotateCcw size={13}/> Refresh</button></div>
     {status === 'loading' && <p className="rider-directory-state" role="status">Discovering riders…</p>}
     {status === 'error' && <div className="rider-directory-state" role="alert"><p>Riders could not be loaded. {error}</p><button type="button" onClick={onRefresh}>TRY AGAIN</button></div>}
+    {status === 'ready' && error && <p className="form-error" role="alert">{error}</p>}
     {status === 'ready' && !riders.length && <p className="rider-directory-state" role="status">No riders have registered on this network yet. Check back after a rider creates their racing budget.</p>}
     {riders.length > 0 && status !== 'error' && <div className="rider-directory-grid">{riders.map(entry => {
       const address = entry.rider.toBase58();

@@ -1,8 +1,12 @@
+pub mod contribution;
+pub mod delivery;
 pub mod expense;
 pub mod rider_profile;
 pub mod season;
 pub mod sponsorship;
 
+pub use contribution::*;
+pub use delivery::*;
 pub use expense::*;
 pub use rider_profile::*;
 pub use season::*;
