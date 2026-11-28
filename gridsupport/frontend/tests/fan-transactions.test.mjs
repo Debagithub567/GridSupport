@@ -62,3 +62,13 @@ test('Fan setup creates only the canonical SPL token account after wallet approv
   await assert.rejects(prepareFanTokenAccount({connection,fan,onProgress:()=>{},send:async()=>{submitted++;return '3'.repeat(88)}}),/already exists/);
   assert.equal(submitted,1,'existing ATA cannot cause another signature request');
 });
+
+
+test('Fan errors distinguish token funding, SOL, and rejected approval', async () => {
+  const {fanError} = await import('../src/chain/fanTransactions.ts');
+  assert.match(fanError(new Error('Insufficient gsUSDC balance')), /gsUSDC/);
+  assert.match(fanError(new Error('Insufficient Devnet SOL')), /Devnet SOL/);
+  assert.match(fanError(new Error('User rejected')), /No payment was submitted/);
+  const fan = Keypair.generate().publicKey;
+  await assert.rejects(contributeDirect({fan}, fan, 1n), /separate Fan wallet/);
+});

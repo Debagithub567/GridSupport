@@ -9,7 +9,7 @@ import {approvedMockMint, contributeDirect} from '../src/chain/fanTransactions.t
 import {verifiedFanReceipts, completedContributionCount} from '../src/chain/fanReceipts.ts';
 import {expenseSupportLink, parseExpenseLink} from '../src/chain/expenseLinks.ts';
 
-async function paymentFixture({failConfirmation = false, tamperReceipt = false, missingReceipt = false, wrongCredit = false, wrongInstruction = false} = {}) {
+async function paymentFixture({failConfirmation = false, tamperReceipt = false, missingReceipt = false, wrongCredit = false, wrongInstruction = false, timeout = false, unresolved = false} = {}) {
   const connection = new Connection('http://127.0.0.1:8899', 'confirmed');
   const program = createGridProgram(connection);
   const fan = Keypair.generate().publicKey, rider = Keypair.generate().publicKey, expense = Keypair.generate().publicKey;
@@ -30,6 +30,11 @@ async function paymentFixture({failConfirmation = false, tamperReceipt = false, 
   accounts.set(source.toBase58(), token(fan, 10000000n)); accounts.set(destination.toBase58(), token(rider, 0n));
   connection.getAccountInfo = async key => accounts.get(key.toBase58()) || null;
   connection.getTokenAccountsByOwner = async () => ({value: [{pubkey: source, account: accounts.get(source.toBase58())}]});
+  connection.getBalance = async () => 10000000;
+  connection.getMinimumBalanceForRentExemption = async () => 1800000;
+  connection.getFeeForMessage = async () => ({value: 5000});
+  connection.getSignatureStatuses = async () => ({value: [unresolved ? null : {err: null, confirmationStatus: 'confirmed'}]});
+  connection.getBlockHeight = async () => 100;
   connection.getLatestBlockhash = async () => ({blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 123});
   let sent, receipt, receiptReads = 0;
   const stages = [];
@@ -39,12 +44,13 @@ async function paymentFixture({failConfirmation = false, tamperReceipt = false, 
     const amount = ix.data.readBigUInt64LE(8), nonce = ix.data.readBigUInt64LE(16);
     receipt = contributionPda(fan, nonce);
     const [, bump] = PublicKey.findProgramAddressSync([Buffer.from('contribution'), fan.toBuffer(), ix.data.subarray(16,24)], program.programId);
-    if (!missingReceipt) accounts.set(receipt.toBase58(), info(await program.coder.accounts.encode('contribution', {
+    if (!missingReceipt && !unresolved) accounts.set(receipt.toBase58(), info(await program.coder.accounts.encode('contribution', {
       fan, rider, expense: tamperReceipt ? Keypair.generate().publicKey : expense, mint: approvedMockMint, source, recipient: destination,
       amount: new BN(amount.toString()), nonce: new BN(nonce.toString()), receivedAt: new BN(123), decimals: 6, bump,
     }), program.programId));
     accounts.set(source.toBase58(), token(fan, 10000000n - amount));
     accounts.set(destination.toBase58(), token(rider, amount));
+    if (timeout || unresolved) throw new Error('confirmation timeout');
     return {value: {err: null}};
   };
   connection.getTransaction = async () => {
@@ -102,4 +108,41 @@ test('expense links carry canonical public identities and reject malformed or ot
   assert.equal(parseExpenseLink(''), null);
   assert.throws(() => parseExpenseLink('?cluster=mainnet-beta&rider=x&expense=y'), /another network/);
   assert.throws(() => parseExpenseLink('?cluster=localnet&rider=x&expense=y'), /invalid/);
+});
+
+
+test('confirmation timeout recovers a verified payment without resubmission', async () => {
+  const f = await paymentFixture({timeout: true});
+  const result = await contributeDirect(f.ctx, f.rider, 1234432n, f.expense);
+  assert.equal(result.amount, 1234432n);
+  assert.ok(f.stages.includes('confirmed'));
+});
+
+test('unresolved payment is persisted across reload and blocks a second wallet prompt', async () => {
+  const saved = new Map();
+  globalThis.localStorage = {getItem: key => saved.get(key) || null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key)};
+  try {
+    const f = await paymentFixture({unresolved: true});
+    await assert.rejects(contributeDirect(f.ctx, f.rider, 1234432n, f.expense), /unresolved/);
+    assert.equal(saved.size, 1);
+    let prompted = false;
+    // A fresh module instance has no in-memory pending cache: use persisted data.
+    const fresh = await import('../src/chain/fanTransactions.ts?reload');
+    await assert.rejects(fresh.contributeDirect({...f.ctx, send: async () => {prompted = true;}}, f.rider, 1234432n, f.expense), /still unresolved/);
+    assert.equal(prompted, false);
+    assert.ok(!f.stages.includes('confirmed'));
+  } finally {delete globalThis.localStorage;}
+});
+
+test('wallet rejection leaves no receipt or completed recognition', async () => {
+  const f = await paymentFixture();
+  await assert.rejects(contributeDirect({...f.ctx, send: async () => {throw new Error('User rejected');}}, f.rider, 1234432n, f.expense), /rejected/);
+  assert.equal(completedContributionCount(await verifiedFanReceipts(f.connection, f.program, f.rider), f.fan.toBase58()), 0);
+});
+
+test('insufficient SOL is caught before wallet approval', async () => {
+  const f = await paymentFixture();
+  f.connection.getBalance = async () => 0;
+  await assert.rejects(contributeDirect(f.ctx, f.rider, 1234432n, f.expense), /Insufficient Devnet SOL/);
+  assert.deepEqual(f.stages, []);
 });

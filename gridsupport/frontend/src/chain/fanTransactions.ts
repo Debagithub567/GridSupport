@@ -14,6 +14,51 @@ export const LOCAL_MOCK_USDC_MINT = new PublicKey(new Uint8Array(32).fill(77));
 export const DEVNET_MOCK_USDC_MINT = new PublicKey('Eu5ZdwKKpSNej1koShWYBm7SKoPE2utvtb3yLWSjRxf1');
 export const approvedMockMint = cluster === 'localnet' ? LOCAL_MOCK_USDC_MINT : DEVNET_MOCK_USDC_MINT;
 const U64_MAX = (1n << 64n) - 1n;
+const GENESIS = {devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', localnet: null};
+type PendingPayment = {signature: string; receipt: string; lastValidBlockHeight: number};
+const pendingMemory = new Map<string, PendingPayment>();
+const pendingKey = (fan: PublicKey) => `gridsupport-payment:${cluster}:${fan.toBase58()}`;
+function pendingPayment(fan: PublicKey, value?: PendingPayment | null): PendingPayment | null {
+  const key = pendingKey(fan);
+  if (value !== undefined) {
+    if (value) pendingMemory.set(key, value); else pendingMemory.delete(key);
+    try {if (value) localStorage.setItem(key, JSON.stringify(value)); else localStorage.removeItem(key);} catch {}
+    return value;
+  }
+  try {return JSON.parse(localStorage.getItem(key) || 'null') || pendingMemory.get(key) || null;} catch {return pendingMemory.get(key) || null;}
+}
+
+export function fanError(reason: unknown): string {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  if (/reject|declin|User denied|cancel/i.test(message)) return 'Wallet approval was rejected. No payment was submitted.';
+  // Preserve token-specific errors; the generic Rider formatter labels all
+  // "insufficient" errors as SOL, including insufficient gsUSDC.
+  return message || 'Payment could not be verified. Refresh before retrying.';
+}
+
+async function verifyNetwork(connection: Connection) {
+  if (GENESIS[cluster] && await connection.getGenesisHash() !== GENESIS[cluster])
+    throw new Error('Incorrect network: this payment requires Solana Devnet.');
+}
+
+async function resolvePending(ctx: FanTransactionContext) {
+  const pending = pendingPayment(ctx.fan);
+  if (!pending) return;
+  const [status, receipt] = await Promise.all([
+    ctx.connection.getSignatureStatuses([pending.signature], {searchTransactionHistory: true}),
+    ctx.connection.getAccountInfo(new PublicKey(pending.receipt), 'confirmed'),
+  ]);
+  if (receipt?.owner.equals(ctx.program.programId)) {
+    pendingPayment(ctx.fan, null);
+    throw new Error(`Previous payment ${pending.signature} has a persistent receipt ${pending.receipt}. Refresh completed support before making another payment.`);
+  }
+  const result = status.value[0];
+  if (result?.err || (!result && await ctx.connection.getBlockHeight('confirmed') > pending.lastValidBlockHeight)) {
+    pendingPayment(ctx.fan, null);
+    return;
+  }
+  throw new Error(`Payment ${pending.signature} is still unresolved; receipt ${pending.receipt}. Check its Explorer status and refresh. Do not submit another payment.`);
+}
 export type FanProgress = {stage: 'awaiting-wallet' | 'submitted' | 'confirming' | 'verifying' | 'confirmed'; signature?: string};
 export type TokenBalances = {fan: bigint; rider: bigint | null; riderAta: PublicKey; fanAta: PublicKey | null; fanAtaExists: boolean};
 export type FanTransactionContext = {program: Program<Gridsupport>; connection: Connection; fan: PublicKey;
@@ -40,6 +85,18 @@ function decodeToken(address: PublicKey, info: AccountInfo<Buffer>) {
   return unpackAccount(address, info, TOKEN_PROGRAM_ID);
 }
 
+async function readApprovedMint(connection: Connection) {
+  try {
+    const mint = await getMint(connection, approvedMockMint, 'confirmed', TOKEN_PROGRAM_ID);
+    if (mint.decimals !== MOCK_USDC_DECIMALS) throw new Error('The approved gsUSDC mint must have six decimals.');
+    return mint;
+  } catch (reason) {
+    if (reason instanceof Error && /TokenAccountNotFound|TokenInvalidAccountOwner|TokenInvalidAccountSize/.test(reason.name))
+      throw new Error('The configured gsUSDC mint is missing or is not a standard SPL mint on this network.');
+    throw reason;
+  }
+}
+
 async function tokenAccounts(connection: Connection, fan: PublicKey, mint: PublicKey) {
   const response = await connection.getTokenAccountsByOwner(fan, {mint}, 'confirmed');
   return response.value.map(({pubkey, account}) => {
@@ -59,8 +116,9 @@ async function riderToken(connection: Connection, rider: PublicKey, mint: Public
 }
 
 export async function fetchTokenBalances(connection: Connection, fan: PublicKey | null, rider: PublicKey): Promise<TokenBalances> {
+  await verifyNetwork(connection);
   if (!approvedMockMint) throw new Error('No approved mock-USDC mint is configured for this network.');
-  const mint = await getMint(connection, approvedMockMint, 'confirmed', TOKEN_PROGRAM_ID);
+  const mint = await readApprovedMint(connection);
   if (mint.decimals !== MOCK_USDC_DECIMALS) throw new Error('The approved mock-USDC mint must have six decimals.');
   const [sources, destination] = await Promise.all([
     fan ? tokenAccounts(connection, fan, approvedMockMint) : Promise.resolve([]),
@@ -72,7 +130,8 @@ export async function fetchTokenBalances(connection: Connection, fan: PublicKey 
 }
 
 export async function prepareFanTokenAccount(ctx: FanTransactionContext): Promise<{signature: string; address: PublicKey}> {
-  const mint = await getMint(ctx.connection, approvedMockMint, 'confirmed', TOKEN_PROGRAM_ID);
+  await verifyNetwork(ctx.connection);
+  const mint = await readApprovedMint(ctx.connection);
   if (mint.decimals !== MOCK_USDC_DECIMALS) throw new Error('The approved gsUSDC mint must have six decimals.');
   const address = getAssociatedTokenAddressSync(approvedMockMint, ctx.fan, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
   const existing = await ctx.connection.getAccountInfo(address, 'confirmed');
@@ -107,8 +166,11 @@ function metaAmount(balances: readonly {accountIndex: number; mint: string; uiTo
 
 export async function contributeDirect(ctx: FanTransactionContext, rider: PublicKey, amount: bigint, expense: PublicKey | null = null): Promise<FanTransactionResult> {
   if (amount <= 0n || amount > U64_MAX) throw new Error('Enter a valid positive mock-USDC amount.');
+  if (ctx.fan.equals(rider)) throw new Error('Connect a separate Fan wallet, not the selected Rider wallet.');
+  await verifyNetwork(ctx.connection);
+  await resolvePending(ctx);
   if (!approvedMockMint) throw new Error('No approved mock-USDC mint is configured for this network.');
-  const mint = await getMint(ctx.connection, approvedMockMint, 'confirmed', TOKEN_PROGRAM_ID);
+  const mint = await readApprovedMint(ctx.connection);
   if (mint.decimals !== MOCK_USDC_DECIMALS) throw new Error('The approved mock-USDC mint must have six decimals.');
   const profile = riderProfilePda(rider);
   const profileInfo = await ctx.connection.getAccountInfo(profile, 'confirmed');
@@ -117,7 +179,9 @@ export async function contributeDirect(ctx: FanTransactionContext, rider: Public
   if (!decodedProfile.rider.equals(rider)) throw new Error('The RiderProfile does not match the selected rider.');
   const sources = await tokenAccounts(ctx.connection, ctx.fan, approvedMockMint);
   const source = sources.find(account => account.amount >= amount);
-  if (!source) throw new Error(sources.length ? 'Insufficient gsUSDC balance in one Fan token account. Ask the authorized test-token holder to fund it.' : 'Set up a standard SPL gsUSDC token account and ask the authorized test-token holder to fund it.');
+  if (!source) throw new Error(!sources.length ? 'Your Fan wallet has no gsUSDC token account. Give the authorized test-token issuer this wallet public address; their setup creates and funds it.' :
+    sources.every(account => account.amount === 0n) ? 'Your gsUSDC balance is zero. Ask the authorized test-token issuer to fund this Fan wallet.' :
+    'Insufficient gsUSDC balance in one Fan token account. Ask the authorized test-token issuer to top it up.');
   const destination = await riderToken(ctx.connection, rider, approvedMockMint);
   const nonceBytes = crypto.getRandomValues(new Uint8Array(8));
   const nonce = new DataView(nonceBytes.buffer).getBigUint64(0, true);
@@ -132,12 +196,35 @@ export async function contributeDirect(ctx: FanTransactionContext, rider: Public
   if (destination.amount === null) transaction.add(createAssociatedTokenAccountIdempotentInstruction(
     ctx.fan, destination.address, rider, approvedMockMint, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID));
   transaction.add(instruction);
+  const [sol, receiptRent, ataRent, fee] = await Promise.all([
+    ctx.connection.getBalance(ctx.fan, 'confirmed'), ctx.connection.getMinimumBalanceForRentExemption(226),
+    destination.amount === null ? ctx.connection.getMinimumBalanceForRentExemption(165) : Promise.resolve(0),
+    ctx.connection.getFeeForMessage(transaction.compileMessage(), 'confirmed'),
+  ]);
+  if (fee.value === null) throw new Error('RPC could not estimate the transaction fee. Refresh before signing.');
+  if (sol < receiptRent + ataRent + fee.value) throw new Error('Insufficient Devnet SOL for contribution receipt rent, token account creation and transaction fees.');
   ctx.onProgress({stage: 'awaiting-wallet'});
   const signature = await ctx.send(transaction, ctx.connection);
+  pendingPayment(ctx.fan, {signature, receipt: receipt.toBase58(), lastValidBlockHeight});
   ctx.onProgress({stage: 'submitted', signature});
   ctx.onProgress({stage: 'confirming', signature});
-  const confirmation = await ctx.connection.confirmTransaction({signature, blockhash, lastValidBlockHeight}, 'confirmed');
-  if (confirmation.value.err) throw new Error(`Transaction ${signature} failed: ${JSON.stringify(confirmation.value.err)}`);
+  let chainError: unknown = null;
+  try {
+    const confirmation = await ctx.connection.confirmTransaction({signature, blockhash, lastValidBlockHeight}, 'confirmed');
+    chainError = confirmation.value.err;
+  } catch {
+    // A timeout is not a failed payment. Recover status, then still require
+    // exact transaction metadata and the receipt below.
+    const status = await ctx.connection.getSignatureStatuses([signature], {searchTransactionHistory: true}).catch(() => null);
+    const result = status?.value[0];
+    chainError = result?.err;
+    if (!chainError && result?.confirmationStatus !== 'confirmed' && result?.confirmationStatus !== 'finalized')
+      throw new Error(`Payment ${signature} confirmation is unresolved. Receipt: ${receipt.toBase58()}. Refresh and check Explorer before retrying; no second payment will be submitted while unresolved.`);
+  }
+  if (chainError) {
+    pendingPayment(ctx.fan, null);
+    throw new Error(`Transaction ${signature} failed on-chain: ${JSON.stringify(chainError)}`);
+  }
   ctx.onProgress({stage: 'verifying', signature});
 
   // Signature-bound token balance metadata proves this transaction's exact
@@ -183,6 +270,7 @@ export async function contributeDirect(ctx: FanTransactionContext, rider: Public
             throw new Error('Contribution receipt does not match the payment.');
           }
           if (balances.rider !== null) {
+            pendingPayment(ctx.fan, null);
             ctx.onProgress({stage: 'confirmed', signature});
             return {signature, rider, source: source.address, amount, balances, receipt, expense};
           }

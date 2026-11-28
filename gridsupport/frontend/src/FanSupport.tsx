@@ -4,10 +4,9 @@ import type {FormEvent} from 'react';
 import {ArrowUpRight, Check, LoaderCircle} from 'lucide-react';
 import type {IntegrationView} from './chain/useConnectedData';
 import {explorerTransactionUrl} from './chain/explorer';
-import {riderError} from './chain/riderTransactions';
 import {money} from './model';
 import {useConnection} from '@solana/wallet-adapter-react';
-import {fetchTokenBalances, formatMockUsdc, parseMockUsdc} from './chain/fanTransactions';
+import {fanError, fetchTokenBalances, formatMockUsdc, parseMockUsdc} from './chain/fanTransactions';
 import type {TokenBalances} from './chain/fanTransactions';
 import {completedContributionCount} from './chain/fanReceipts';
 
@@ -31,7 +30,7 @@ export default function FanSupport({integration}: {integration: IntegrationView}
     if (!integration.snapshot) return;
     fetchTokenBalances(connection, integration.walletAddress ? new PublicKey(integration.walletAddress) : null, integration.snapshot.rider)
       .then(value => {if (active) setBalances(value);})
-      .catch(reason => {if (active) setBalanceError(riderError(reason));});
+      .catch(reason => {if (active) setBalanceError(fanError(reason));});
     return () => {active = false;};
   }, [connection, integration.walletAddress, integration.snapshot, confirmed]);
   const completed = completedContributionCount(integration.receipts || [], integration.walletAddress);
@@ -57,7 +56,7 @@ export default function FanSupport({integration}: {integration: IntegrationView}
       setAmount('');
     } catch (reason) {
       setConfirmed(false);
-      setError(riderError(reason).replace('merchant sponsorship', 'expense support'));
+      setError(fanError(reason).replace('merchant sponsorship', 'expense support'));
     } finally {
       locked.current = false;
       setBusy(false);
@@ -84,6 +83,8 @@ export default function FanSupport({integration}: {integration: IntegrationView}
         value={amount} onChange={event => { setAmount(event.target.value); setError(''); }}
         disabled={busy || !selected} required/><small>gsUSDC</small></div>
       <p className="input-help">{balances ? `Available: ${formatMockUsdc(balances.fan)}` : balanceError || 'Reading token balance…'}</p>
+      {balances?.fan === 0n && <p className="input-help">{balances.fanAtaExists ? 'Your gsUSDC account is empty.' : 'Your Fan wallet needs a gsUSDC account.'} Give the authorized test-token issuer your public wallet address to create or fund it.</p>}
+      <button type="button" className="text-link" disabled={busy} onClick={integration.refresh}>REFRESH BALANCES &amp; RECEIPTS</button>
       <p className="input-help">Your wallet transfers mock gsUSDC directly to this rider. Token payments do not change EUR in-kind coverage and need no rider acknowledgement.</p>
       {stage && busy && <p role="status">{stage}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}

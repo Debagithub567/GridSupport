@@ -165,7 +165,7 @@ test('signed Fan mock-USDC transfer on an isolated local validator', {skip: !rpc
   await assert.rejects(contributeDirect(ctx, rider.publicKey, 0n), /positive/);
   await assert.rejects(contributeDirect(ctx, rider.publicKey, 200_000_000n), /Insufficient/);
   const missingCtx = {...ctx, fan: Keypair.generate().publicKey};
-  await assert.rejects(contributeDirect(missingCtx, rider.publicKey, 1n), /Set up a standard SPL gsUSDC token account/);
+  await assert.rejects(contributeDirect(missingCtx, rider.publicKey, 1n), /no gsUSDC token account/);
   const rejectedCtx = {...ctx, send: async () => {throw new Error('User rejected the request')}};
   await assert.rejects(contributeDirect(rejectedCtx, rider.publicKey, 1n), /rejected/);
 
@@ -227,7 +227,8 @@ test('signed Shop sponsorship workflow on an isolated local validator', {skip: !
   assert.equal(first.snapshot.expenses[0].committedCoverageCents, 1234n);
   assert.equal(first.snapshot.expenses[0].sponsorships[0].merchant.toBase58(), merchant.publicKey.toBase58());
   assert.equal(first.snapshot.expenses[0].sponsorships[0].amountCents, 1234n);
-  assert.deepEqual(progress, ['awaiting-wallet', 'submitted', 'confirming', 'verifying', 'confirmed']);
+  // The hook emits confirmed after consuming the verified adapter result.
+  assert.deepEqual(progress, ['awaiting-wallet', 'submitted', 'confirming', 'verifying']);
   assert.equal(explorerTransactionUrl(first.signature, 'localnet', rpc), null);
   const second = await sponsorExpense(shopCtx, rider.publicKey, expense.address, 67);
   assert.equal(second.address.toBase58(), sponsorshipPda(expense.address, 1n).toBase58());
