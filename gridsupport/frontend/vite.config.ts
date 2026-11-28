@@ -1,8 +1,13 @@
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import react from '@vitejs/plugin-react';
 
-// The public devnet RPC rejects browser preflights from some local origins.
-// Local dev/preview can relay to this fixed endpoint; links never supply an RPC URL.
-const rpcProxy = {'/solana-rpc': {target: 'https://api.devnet.solana.com', changeOrigin: true,
-  rewrite: (path: string) => path.replace(/^\/solana-rpc/, '') || '/'}};
-export default defineConfig({plugins:[react()], server:{proxy:rpcProxy}, preview:{proxy:rpcProxy}});
+// Only the Vite server reads this URL. Never embed RPC credentials in the bundle.
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  if (env.VITE_SOLANA_RPC_URL) throw new Error('Move VITE_SOLANA_RPC_URL to server-only SOLANA_RPC_URL.');
+  const target = env.SOLANA_RPC_URL || 'https://api.devnet.solana.com';
+  const rpcProxy = {'/solana-rpc': {target, changeOrigin: true, ws: true,
+    rewrite: () => '',
+  }};
+  return {plugins: [react()], server: {proxy: rpcProxy}, preview: {proxy: rpcProxy}};
+});
