@@ -1,6 +1,6 @@
 # Scripts
 
-The four sponsorship instructions and the fan contribution are exercised by LiteSVM tests. `docs/architecture/MOCK_USDC_SETUP.md` contains the prepared Devnet CLI workflow; no Devnet mint creation, wallet funding, deployment, or transaction seeding command has been executed. The local program keypair is generated at `target/deploy/gridsupport-keypair.json` and is ignored by Git; a new checkout must generate or supply a matching keypair before `anchor build` checks program IDs.
+Rider, sponsorship, direct token contribution and delivery instructions are exercised by LiteSVM tests. See `docs/architecture/MOCK_USDC_SETUP.md` for the current read-only Devnet findings and operator workflow. The local program keypair is generated at `target/deploy/gridsupport-keypair.json` and is ignored by Git; a new checkout must generate or supply a matching keypair before `anchor build` checks program IDs.
 
 On the inspected machine, the working SBF build command is `anchor build --arch v0 --tools-version v1.54`. The default tools version v1.57 is incomplete in its local cache. `npm test` builds the local-mint SBF binary, runs the TypeScript Mocha + LiteSVM integration suite, restores the default SBF binary, verifies that the restored binary rejects the local mint, then runs the existing IDL regression tests. The restore step also runs when the integration suite exits with a failure. `npm run typecheck` checks all TypeScript tests without emitting files. For the existing Rust token tests, build with `anchor build --arch v0 --tools-version v1.54 -- --features local-test-mint` and run `cargo test --offline --features local-test-mint`, then rebuild without the feature before any reviewed deployment.
 
@@ -9,16 +9,35 @@ On the inspected machine, the working SBF build command is `anchor build --arch 
 
 ## Devnet mock-token setup (operator only)
 
-`node scripts/setup-devnet-mock.mjs --help` describes the setup script. It defaults to a dry run. Do not use `--execute` until devnet broadcasting is authorized.
+The existing dedicated mint is pinned in Rust and frontend code. Do not create another mint or deploy a local-test build.
 
-Example dry run, using operator-owned files outside Git:
+Read-only inspection uses server-only `SOLANA_RPC_URL`, falling back to the ignored `frontend/.env.local` file. It never prints the endpoint. The CLI wallet is read only to obtain its public address. An optional fan public address can be supplied:
 
 ```sh
-node scripts/setup-devnet-mock.mjs --directory /tmp/gridsupport-devnet-wallets --payer /path/to/operator.json --mint-authority /path/to/mint-authority.json
+node scripts/inspect-devnet.mjs <FAN_PUBLIC_ADDRESS>
+node --import tsx scripts/check-devnet-compatibility.mjs
 ```
 
-With explicit authorization, adding `--execute` validates the RPC genesis as devnet, checks the single configured standard SPL mint and its six decimals/authority, creates test wallets outside the Git root (private directory, mode 0600 key files), tops their SOL up from the specified payer, creates canonical token accounts and tops the fan up to 100 gsUSDC. Reruns reuse saved wallets and top up only the difference. It never deploys GridSupport. The rider must subsequently register through the ordinary Rider flow.
+The compatibility check downloads current application accounts and executes both the deployed binary and reviewed default artifact in **isolated LiteSVM only**. It verifies transfers, receipt creation and byte-for-byte preservation of existing application accounts. It is not a real Devnet payment.
 
-`--create-mint` creates a replacement mint using the supplied authority and persists its mint keypair outside Git. Pin its public address in both `programs/gridsupport/src/constants.rs` and `frontend/src/chain/fanTransactions.ts`, rebuild and test before any separately authorized deployment. Existing-mint mode needs that mint's actual authority; the script cannot obtain it. No mint authority or wallet secret belongs in frontend environment variables or bundles.
+Setup dry run (replace only the public fan address; keypair paths identify existing operator-owned files):
 
-The local integration runner now executes the Rust tests against the same local-mint SBF artifact before TypeScript LiteSVM tests, and restores the default devnet-mint build on exit.
+```sh
+node scripts/setup-devnet-mock.mjs \
+  --payer ~/.config/solana/id.json \
+  --mint-authority ~/.config/solana/id.json \
+  --fan <FAN_PUBLIC_ADDRESS> \
+  --rider DAoW97hEsPNHYB8rP7FpwgiNUiMwMH5nrvqtJdPyY84V
+```
+
+Without `--execute`, this validates Devnet, source pins, six-decimal standard SPL mint, authority, registered rider, accounts, balances and live costs, and prints the exact plan. It performs no writes. With **separate explicit approval**, add `--execute` to create only missing canonical ATAs and top up the fan's aggregate balance to 100 gsUSDC and SOL to 0.02. It never generates wallets, replaces the mint, registers a rider or deploys a program. Sequential reruns top up only the current shortfall; do not run multiple issuers concurrently or rerun after spending unless another top-up is intended. Normal fan UI never issues tokens.
+
+The local integration runner executes Rust tests against the local-mint SBF, then TypeScript LiteSVM tests, and restores the default Devnet-mint artifact on exit.
+
+After the real Phantom 2 gsUSDC payment, independently verify its signature without signing another transaction:
+
+```sh
+node --import tsx scripts/verify-devnet-contribution.mjs <PAYMENT_SIGNATURE>
+```
+
+This release-time verifier checks the confirmed transaction instruction and token deltas, canonical matching receipt, persistent rediscovery, supporter receipt evidence, and unchanged original accounts against the private `/tmp/gridsupport-feature2/pre-upgrade-accounts.json` snapshot. That temporary snapshot is intentionally not committed. The operator completed the manual Phantom UI refresh check for this milestone: 98 gsUSDC, VERIFIED SUPPORTER — 1 contribution, and €320/€500 coverage persisted after reloading. Future demonstrations should repeat that manual check.

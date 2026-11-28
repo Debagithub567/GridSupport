@@ -1,47 +1,42 @@
-# GridSupport local judge demo
+# GridSupport payment demonstration
 
-## Start
+## Devnet prerequisite
 
-Use two terminals. From the repository root, start the isolated validator. It builds with `local-test-mint`, loads the existing program ID and local mint, and restores the default build when stopped.
+See [mock-token setup](MOCK_USDC_SETUP.md) for verified infrastructure, approval requirements and prepared commands. The approved in-place upgrade and issuer funding are now confirmed: the fan starts with 100 gsUSDC and the rider with 0. The real 2 gsUSDC Phantom payment has now passed independent verification: the fan has 98 gsUSDC and rider has 2, with an immutable expense receipt and unchanged €320/€500 coverage. See the setup document for the exact signature and receipt; the operator also confirmed that 98 gsUSDC, VERIFIED SUPPORTER — 1 contribution, and €320/€500 persist after reloading. Preserve the existing rider, season, expenses and sponsorships.
 
-```sh
-bash scripts/start-local-fan-validator.sh /tmp/gridsupport-judge-final
-```
-
-In terminal 2, run the transaction tests with temporary Rider, Shopkeeper and Fan keypairs. The current Fan expense-support case uses the same `sponsor_expense` instruction as Shopkeeper. Legacy direct-token tests remain in the isolated suite for the existing contract instruction.
+Run the app with the ignored server-only Devnet RPC configuration:
 
 ```sh
 cd frontend
-GRIDSUPPORT_LOCAL_RPC=http://127.0.0.1:8899 GRIDSUPPORT_LOCAL_MINT_AUTHORITY=/tmp/gridsupport-judge-final/mint-authority.json npm run test:local-validator
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-For the UI, run the following in terminal 2 after the test, or in a third terminal. Open the Vite URL it prints. Do not put wallet secrets or private RPC credentials in Vite variables. The default presentation hides Demo controls; set `VITE_ENABLE_DEMO=true` only for an explicitly labelled offline UI rehearsal.
+## Manual Phantom acceptance
+
+1. Record the exact fan public address (different from rider `DAoW97hEsPNHYB8rP7FpwgiNUiMwMH5nrvqtJdPyY84V`). Connect that wallet in Phantom on Devnet. The operator issuer must previously fund its canonical ATA, normally to 100 gsUSDC. Never enter a seed phrase in the app.
+2. Open `/fan`, select the existing registered rider and one individual verified expense. Record actual fan and rider balances and expense EUR in-kind coverage.
+3. Enter `2` gsUSDC and click **SUPPORT RIDER**. Approve the transaction in Phantom. The fan pays receipt rent and any missing rider ATA rent. The application displays success only after confirmed signature-bound debit/credit and matching persistent receipt verification.
+4. Copy the real signature and receipt PDA from the transaction/receipt account. Verify fan balance decreases by exactly 2 and rider balance increases by exactly 2. If starting at 100, the fan ends at 98. Exactly one receipt must identify the fan, rider, expense, mint and amount.
+5. Reload `/fan`, reselect the rider if needed, and reconnect the same fan wallet. Verified supporter recognition must persist. Open `/racer` with the rider wallet and confirm the payment is listed. EUR committed coverage must remain unchanged.
+6. Reject a separate wallet approval: no receipt, payment or new recognition may appear. Try zero and more gsUSDC than available: no successful payment. Insufficient SOL must be identified separately. Wrong mint, unauthorized source, cross-rider expense and duplicate receipt are covered by the contract integration suite.
+7. If confirmation times out, inspect the displayed signature and receipt before retrying. The browser persists unresolved payment identity across refresh and checks historical status/receipt before permitting another payment. A recovered confirmed signature still requires matching transfer metadata and receipt before success. Never interpret a timeout as proof of failure.
+8. Existing shop sponsorships still qualify for recognition only after rider delivery confirmation. Expense sharing, layout, media and the Community Effect presentation are unchanged.
+
+The operator performed the real Phantom approval, and a separate read-only verifier checked the finalized Devnet transaction, exact debit/credit, receipt, persistent eligibility evidence and unchanged original account contents. The frontend success and badge were operator-observed, not browser-automated. Keep local-validator results distinct from the real Devnet proof.
+
+## Automated checks
 
 ```sh
+# Repository root: builds local-mint SBF, Rust + LiteSVM suites,
+# restores default SBF, default-mint guard and IDL tests.
+npm test
+npm run typecheck
+cargo test --offline
+node --import tsx scripts/check-devnet-compatibility.mjs
 cd frontend
-VITE_SOLANA_CLUSTER=localnet VITE_SOLANA_RPC_URL=http://127.0.0.1:8899 npm run dev
+npm test
+npm run test:sharing
+npm run build
 ```
 
-The test generates ephemeral Rider, Shop and Fan keypairs and does not export them for a browser wallet. For a separate manual session with a compatible localnet wallet, use the temporary keypair and funding instructions in [the local fixture guide](STAGE4B_STEP5_LOCAL_GUIDE.md). Restarting the validator resets its ledger.
-
-## Two-minute walkthrough
-
-1. **Rider:** Open `/racer` with a wallet that can sign on the selected network. Review the editable prefill: Pol Espargaró, season 2026, tyres €500, fuel and travel €300, accommodation and food €200. Click **Confirm Racing Budget** for a new wallet and approve each required transaction. A verified wallet shows one compact **Rider registered successfully!** state and the Expense Dashboard button. Completed accounts are recognized on return, with no duplicate signing. A rejected step can be resumed after reviewing the draft.
-2. **Shopkeeper:** Open `/shop` in the same browser profile. **Discover Riders** loads automatically. Select Pol Espargaró, check **Accommodation & food**, enter €50 and record the in-kind commitment. The confirmation shows the recipient, expense, exact amount, verified status and signature. The expense's merchant coverage becomes €50. Several selected expenses are submitted one at a time; any prior verified commitments remain visible if a later step fails.
-3. **Fan:** Open `/fan`, select the same Rider and a verified racing expense, enter a EUR amount and click **Support Rider**. Approve the sponsorship transaction in Phantom on Devnet. The confirmation appears after the sponsorship account and expense coverage are verified, and links to the real Solana Explorer transaction. The signer is the Fan wallet; the program stores a sponsorship without a role label. This action does not transfer tokens.
-4. **Rider progress:** Return to `/racer`, open **Expense Dashboard**, and check the verified expense coverage. If a €500 tyre expense has €60 from Shopkeeper and €50 from Fan, its verified coverage is €110 and remaining need is €390. The original budget and any additional €50 test expense remain separate.
-5. **Community Effect:** Click **Community Effect**. The illustrative cinematic sequence and six-second video fallback play without sending a transaction or changing verified coverage. Return to the dashboard to see the same on-chain totals.
-
-## Verify and recover
-
-The isolated validator suite checks canonical PDAs, confirmation, exact EUR cents, Rider discovery, rejected signatures, partial Rider setup and safe retry, and both Shopkeeper and Fan wallets signing `sponsor_expense` for the same Rider expense. Legacy token-instruction cases remain separate. These are local-validator transactions using temporary keypairs, not browser Phantom approvals.
-
-For a transaction, copy its signature from the UI or test output and inspect it with `solana confirm <SIGNATURE> --url http://127.0.0.1:8899 --verbose`. Use the explicit local URL; the configured CLI endpoint may point to Devnet. On an interrupted or rejected UI transaction, refresh accounts and inspect the step list before retrying. A transaction reported as confirmed but not verified requires account inspection; it must not be presented as success. Do not repeat a Shop or Fan submission solely because the browser was closed before its verification finished.
-
-Readable names and expense titles are browser-local metadata scoped to network, program and account. The program stores hashes, not names. Another browser may display `Rider #N`, `Racing season` and numbered expenses. Expense coverage is read from verified sponsorship accounts and does not infer a Shopkeeper/Fan role from the signer.
-
-Phantom does not offer a custom localhost Solana network. No Phantom browser signature was verified in this local run; the transaction proof comes from the isolated validator test wallets. A browser recording of the signed flow must use the existing configured Devnet program and Chainstack RPC with separately authorized test transactions. The missing MP4 remains a fallback.
-
-## Manual Devnet browser check
-
-Using the existing Chainstack Devnet configuration, verify Rider registration recognition, Shopkeeper sponsorship, Fan sponsorship, background Rider refresh, the real Explorer links, and the unchanged Community Effect balances in Phantom. Do not redeploy the existing program. No Devnet account or transaction was changed by this implementation.
+For an isolated validator (not Devnet), use `scripts/start-local-fan-validator.sh` and the existing `frontend` `test:local-validator` command with its temporary local mint authority. Stop the validator to restore the default artifact. Phantom does not support the custom localhost network; temporary test-wallet results are not Phantom results. Do not reset the Devnet ledger or create a new rider merely to run this demonstration.
