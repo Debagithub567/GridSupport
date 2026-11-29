@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/solana-rpc",
+      "destination": "/api/solana-rpc"
+    }
+  ]
+}
